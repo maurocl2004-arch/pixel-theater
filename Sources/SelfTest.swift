@@ -141,7 +141,7 @@ func selfTest() {
     check(Theme.of("notes", title: "Plan the trip") == .travel && Theme.of("short-film", title: "Plan the trip") == .film, "the name of a project comes before the title")
     let said = (Talk.team + Talk.themed.values.flatMap { $0 }).flatMap { [$0.0, $0.1] } + Talk.hello + ([.typing, .thinking, .waiting, .stuck, .done] as [State]).flatMap { Talk.reply($0)! }
     check(said.allSatisfy { Talk.fill($0, "Noor", "Finn").count <= 36 } && Talk.names.allSatisfy { $0.count <= 4 && $0.uppercased().allSatisfy { Art.letters[$0] != nil } }, "names and talk fit")
-    check(Set(crew.workers.map(\.name) + [Talk.name(0)]).count == crew.workers.count + 1, "nobody in a room has the same name")
+    check(Set(crew.workers.map(\.name)).count == crew.workers.count, "nobody in a room has the same name")
     let phrases = ["Bash", "Edit", "Read", "Grep", "WebSearch", "Agent"].map(toolPhrase)
     check(phrases.allSatisfy { Thoughts.doing[$0] != nil && Art.tools[$0] != nil }, "every kind of work has an icon and thoughts")
     check((Thoughts.doing.values.flatMap { $0 } + Thoughts.about.flatMap(\.thoughts)).allSatisfy { $0.count <= 36 }, "every thought fits in the bubble")

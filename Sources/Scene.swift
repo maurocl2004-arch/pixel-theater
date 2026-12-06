@@ -135,7 +135,7 @@ struct Scene {
     /// `doing` is what the lead uses, `party` the frames since something got done, `thought` whose thought it is (a seat, or nil
     /// for the lead) and how wide its text. `decor` is the style of the office.
     init(state: State, look: Int, frame: Int, hour: Int, crew: Crew, items: [Item], screen: [ScreenLine],
-         doing: String? = nil, party: Int? = nil, thought: (seat: Int?, width: Int, aloud: Bool)? = nil, decor: Decor = Decor(0)) {
+         doing: String? = nil, party: Int? = nil, thought: (seat: Int?, width: Int, aloud: Bool)? = nil, decor: Decor = Decor(0), name: String = "") {
         let team = !crew.workers.isEmpty, tick = frame / 2, blink = tick % 4 < 2
         wall = max(2, screen.reduce(0) { $0 + $1.rows }) * Scene.row + 12 + Scene.strip
         let taped = state == .cutoff || state == .stopped
@@ -199,8 +199,8 @@ struct Scene {
                 tag(worker.name, seat.x, worker.seat % 2 == 0 ? wall : wall + 55)
             }
         }
-        if let step = rest.step { tag(Talk.name(look), step.at.x, wall + step.at.y - 31) } else if rest.inArmchair { tag(Talk.name(look), 77, wall + 20) } else if state != .failed {
-            tag(Talk.name(look), x - 1, y + (team ? 25 : 24))
+        if let step = rest.step { tag(name, step.at.x, wall + step.at.y - 31) } else if rest.inArmchair { tag(name, 77, wall + 20) } else if state != .failed {
+            tag(name, x - 1, y + (team ? 25 : 24))
         }
         shell(state, daylight)
         if taped {
@@ -245,6 +245,7 @@ struct Scene {
 
     /// A name of a few letters under or above somebody who is twelve pixels wide.
     private mutating func tag(_ name: String, _ x: Int, _ y: Int) {
+        guard !name.isEmpty else { return }
         let width = name.count * 4 + 1, left = x + 6 - width / 2
         rect(left, y, width, 7, Scene.line)
         for (i, letter) in name.uppercased().enumerated() {

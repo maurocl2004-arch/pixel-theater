@@ -151,8 +151,9 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
     /// Whether the user opened the prompt fields.
     var prompting = false { didSet { if prompting != oldValue { update(session) } } }
 
-    init(_ session: Session) {
+    init(_ session: Session, name: String) {
         self.session = session
+        leadName = name
         super.init(frame: .zero)
         let width = windowWidth - 24
         project.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -240,7 +241,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
 
         // During the party everybody stays, and so does what they celebrate.
         if dragged == nil, party == nil || new.state != .done {
-            crew.update(team: new.team, items: new.items.map(\.item), resting: new.state == .done ? min(4000, Int(Date().timeIntervalSince(new.since)) * 8) : nil, frame: frameNumber, lead: look)
+            crew.update(team: new.team, items: new.items.map(\.item), resting: new.state == .done ? min(4000, Int(Date().timeIntervalSince(new.since)) * 8) : nil, frame: frameNumber, lead: leadName)
             scene.lines = showsSummary ? new.summary.map { fitted(ScreenLine(text: $0, full: $0)) } : board(new.tasks)
         }
 
@@ -264,7 +265,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         think(frame)
         let picture = Scene(state: session.state, look: stableHash(session.id), frame: frame, hour: Calendar.current.component(.hour, from: Date()), crew: crew,
                             items: session.items.map(\.item), screen: scene.lines, doing: session.detail, party: party.map { frame - $0 },
-                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text), $0.aloud) }, decor: Decor(stableHash(session.project), theme))
+                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text), $0.aloud) }, decor: Decor(stableHash(session.project), theme), name: leadName)
         scene.picture = picture
         scene.show(thought?.text, at: picture.bubble)
     }
@@ -292,7 +293,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
 
     private var look: Int { stableHash(session.id) }
     private var theme: Theme { .of(session.project, title: session.task) }
-    var leadName: String { Talk.name(look) }
+    let leadName: String
     var canTalk: Bool { party == nil && Talk.reply(session.state) != nil }
     func say(_ text: String) { call = (text, frameNumber + 42) }
 
@@ -703,8 +704,10 @@ final class FloorPlan: NSView {
             let isLast = office.frame.maxY >= (offices.map(\.frame.maxY).max() ?? 0) - 1 || offices.allSatisfy { $0.frame.minY == office.frame.minY }
             let end = isLast ? street : Int(office.frame.maxY / 2)
             // Where the office is lower than the one next to it, the building goes on above it.
-            if up - Int(office.frame.minY / 2) > 24 {
-                for (i, left) in stride(from: x + 14, to: x + w - 16, by: 30).enumerated() { drawWindow(left, (Int(office.frame.minY / 2) + up) / 2 - 8, lit: (i + x) % 3 != 0) }
+            let above = up - Int(office.frame.minY / 2), floors = above / 30
+            for floor in 0..<max(floors, above > 24 ? 1 : 0) {
+                let y = Int(office.frame.minY / 2) + above * (2 * floor + 1) / (2 * max(1, floors)) - 8
+                for (i, left) in stride(from: x + 14, to: x + w - 16, by: 30).enumerated() { drawWindow(left, y, lit: (i * 5 + x + floor * 7) % 3 != 0) }
             }
             fill(x - 1, up - 1, w + 2, end - up + 1, Scene.line)
             // The name plate: plain, so it is easy to read.
@@ -985,9 +988,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.title = summary(sessions)
 
         let old = Dictionary(uniqueKeysWithValues: rooms.arrangedSubviews.compactMap { $0 as? RoomView }.map { ($0.session.id, $0) })
+        var names = old.values.map(\.leadName)
         let views: [NSView] = sessions.map { session in
             if let room = old[session.id] { room.update(session); return room }
-            let room = RoomView(session)
+            let room = RoomView(session, name: Talk.name(stableHash(session.id), not: names))
+            names.append(room.leadName)
             room.prompting = prompting
             room.onDismiss = { [weak self] in self?.dismiss($0) }
             room.onFinish = { [weak self] in self?.finish($1, of: $0) }

@@ -130,7 +130,7 @@ struct Crew {
     /// Since when the lead has nothing to do.
     private var restingSince: Int?
 
-    mutating func update(team: [TeamTask], items new: [Item], resting: Int? = nil, frame: Int, lead: Int = 0) {
+    mutating func update(team: [TeamTask], items new: [Item], resting: Int? = nil, frame: Int, lead: String = "") {
         restingSince = resting.map { restingSince ?? frame - $0 }
         let opening = items == nil
         let gift = !opening && new.count > items!.count ? new.last : nil
@@ -151,7 +151,7 @@ struct Crew {
                 let seat = (0...).first { !taken.contains($0) }!
                 // Whoever was there before the window opened is already seated, each at another point of their round.
                 workers.append(Worker(task: task, seat: seat, arrived: opening ? -300 - stableHash(task.text) % 900 : frame))
-                workers[workers.count - 1].name = Talk.name(stableHash(task.text), not: [Talk.name(lead)] + (workers + before).map(\.name))
+                workers[workers.count - 1].name = Talk.name(stableHash(task.text), not: [lead] + (workers + before).map(\.name))
                 if !opening { newcomer = workers.count - 1 }
             }
         }
