@@ -137,8 +137,8 @@ func selfTest() {
     check(Usage(usageText).session == .init(percent: 33, resets: "Dec 7 at 3:50am") && Usage(usageText).week?.percent == 55, "the usage page is read")
     let brightness = { (hour: Int) in Scene(state: .typing, look: 1, frame: 0, hour: hour, crew: Crew(), items: [], screen: []).px.reduce(0.0) { $0 + Double($1 >> 8 & 255) } }
     check([7, 18, 23].allSatisfy { (0.6..<1).contains(brightness($0) / brightness(12)) }, "evening and night are darker, not dark")
-    check(["film-app", "video-editor", "bakkerij", "website", "pixel-theater", "notes"].map { Theme($0) } == [.film, .film, .food, .design, .stage, .plain], "an office fits its project")
-    check(Theme.of("notes", title: "Plan the trip") == .travel && Theme.of("film-app", title: "Plan the trip") == .film, "the name of a project comes before the title")
+    check(["short-film", "video-editor", "bakkerij", "website", "pixel-theater", "notes"].map { Theme($0) } == [.film, .film, .food, .design, .stage, .plain], "an office fits its project")
+    check(Theme.of("notes", title: "Plan the trip") == .travel && Theme.of("short-film", title: "Plan the trip") == .film, "the name of a project comes before the title")
     let said = (Talk.team + Talk.themed.values.flatMap { $0 }).flatMap { [$0.0, $0.1] } + Talk.hello + ([.typing, .thinking, .waiting, .stuck, .done] as [State]).flatMap { Talk.reply($0)! }
     check(said.allSatisfy { Talk.fill($0, "Noor", "Finn").count <= 36 } && Talk.names.allSatisfy { $0.count <= 4 && $0.uppercased().allSatisfy { Art.letters[$0] != nil } }, "names and talk fit")
     check(Set(crew.workers.map(\.name) + [Talk.name(0)]).count == crew.workers.count + 1, "nobody in a room has the same name")
