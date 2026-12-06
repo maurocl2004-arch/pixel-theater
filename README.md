@@ -1,9 +1,9 @@
 # Pixel Theater
 
-A small always-on-top Mac window with one pixel office per Claude Code session running in Terminal. You see at a glance who is
+A small Mac window with a pixel-art office building: one office per Claude Code session running in Terminal. You see at a glance who is
 working, who needs you and who got cut off, and you can answer, resume and hand out tasks without leaving the window.
 
-![Four offices: a team at work, a question, a session that lost its connection, and one that is done](docs/office.png)
+![Three offices in one building: a team in a kitchen, a film set, and somebody who is stuck](docs/office.png)
 
 ## Install
 
@@ -26,7 +26,7 @@ rebuild macOS may ask again.
 | Blue, typing | Working. The icon shows with what: a command, writing, reading, searching, the web, helpers |
 | Blue, dots in the bubble | Thinking |
 | Yellow, waving, red `!` | Waiting for you: permission, a question, or an open menu |
-| Orange, hourglass | Stuck: mid-task, but nothing has happened for 5 minutes |
+| Orange, hands in the hair, paper everywhere | Stuck: mid-task, but nothing has happened for 5 minutes |
 | Dark, plug pulled out, orange tape | Cut off by the connection, the API or the Mac sleeping |
 | Grey, pause sign, orange tape | Stopped mid-task: you pressed Esc, or the Terminal was closed |
 | Red, fallen over | Failed: usage limit (with the reset time), login or billing |
@@ -49,9 +49,14 @@ or until you say that a task is.
 for it to read. The conversation so far, which is sent again with every step, is left out because it would be nearly everything;
 hold the mouse on a room or on the total to see it. Counting starts with the transcripts that are on your Mac when you first open it.
 
-**And for fun:** people get coffee, tea or water and think about what they are doing, the light follows the time of day, a finished
-session gets confetti and a sound. Every project has its own wallpaper, floor, curtains and posters, and over about five months the
-workers bring thirteen things along, from a plant and a clock to a skateboard and the office dog.
+**And for fun:**
+
+- An office fits its project, going by the name: a film project gets a film set, a recipe app a kitchen, a game an arcade. There are
+  thirteen kinds, and every project has its own wallpaper, floor and curtains.
+- Everybody has a name. They think about what they are doing, talk to each other and call other offices. These are fixed sentences in
+  the app, so they cost no tokens.
+- People get coffee, tea or water, the light follows the time of day, and a finished session gets confetti and a sound.
+- Over about five months the workers bring thirteen things along, from a plant and a clock to a skateboard and the office dog.
 
 ## What you can do
 
@@ -66,6 +71,8 @@ workers bring thirteen things along, from a plant and a clock to a skateboard an
   where you can edit it or add to it; Escape cancels. "It is done" only takes it off the board, Claude is not told.
 - **Click a room** to bring its Terminal tab to the front. In a finished room, clicking the office shows a short summary on the
   board, and clicking the name opens the tab.
+- **The pin** in the title bar keeps the window on top of everything. Without it, it goes behind other windows like any other, and a
+  click on the Dock icon brings it back.
 - **Drag the window** anywhere, from any other spot. At the top or bottom edge the rooms stand in a row, at the sides they are stacked.
 - **Drag an edge or corner** to make everything bigger or smaller.
 

@@ -10,7 +10,7 @@ struct Spot: Equatable { var x: Int, y: Int }
 enum Drink: Int, CaseIterable {
     case coffee, tea, water
     /// Where somebody stands to pour it.
-    var spot: Int { [111, 122, 136][rawValue] }
+    var spot: Int { [141, 152, 166][rawValue] }
 }
 
 /// Someone on their feet. No direction means standing still, looking at the wall.
@@ -25,8 +25,8 @@ struct Step: Equatable {
 
 /// The team room: an aisle along the wall, a lane on the right and a path in front, around one big table.
 enum Floor {
-    static let depth = 62, aisle = 20, lane = 138, front = 59, seats = 11
-    static let door = Spot(x: 150, y: aisle)
+    static let depth = 62, aisle = 20, lane = 168, front = 59, seats = 11
+    static let door = Spot(x: 180, y: aisle)
 
     /// Even seats are behind the table, odd ones in front of it.
     static func seat(_ n: Int) -> Spot { n % 2 == 0 ? Spot(x: 46 + n / 2 * 15, y: 26) : Spot(x: 53 + n / 2 * 15, y: front) }
@@ -54,8 +54,8 @@ enum Floor {
     /// Sitting for a minute or so, then getting coffee, tea or water, or now and then just looking around; over and over.
     /// `back` is the way from a place along the wall to the chair. The cup is the one on the table.
     static func breaks(_ t: Int, look: Int, back: (Int) -> [Spot]) -> (step: Step?, cup: Drink?) {
-        // The longest walk there and back, with the pause, fits in 600 frames.
-        let sitting = 200 + look % 500, round = t / (sitting + 600), phase = t % (sitting + 600) - sitting, pause = 40
+        // The longest walk there and back, with the pause, fits in 700 frames.
+        let sitting = 200 + look % 500, round = t / (sitting + 700), phase = t % (sitting + 700) - sitting, pause = 40
         let drink = { (round: Int) in round < 0 ? nil : Drink(rawValue: (look / 7 + round) % 4) }
         if phase < 0 { return (nil, phase + sitting < 300 ? drink(round - 1) : nil) }
         let route = back(drink(round)?.spot ?? (look % 2 == 0 ? 6 : 76)), length = length(route)
@@ -93,6 +93,7 @@ struct Worker {
     var from = Floor.door
     var arrived: Int
     var delivery: Delivery?
+    var name = ""
 
     var look: Int { stableHash(task.text) }
     var sits: Bool { task.kind != .inLine && seat < Floor.seats }
@@ -129,7 +130,7 @@ struct Crew {
     /// Since when the lead has nothing to do.
     private var restingSince: Int?
 
-    mutating func update(team: [TeamTask], items new: [Item], resting: Int? = nil, frame: Int) {
+    mutating func update(team: [TeamTask], items new: [Item], resting: Int? = nil, frame: Int, lead: Int = 0) {
         restingSince = resting.map { restingSince ?? frame - $0 }
         let opening = items == nil
         let gift = !opening && new.count > items!.count ? new.last : nil
@@ -150,6 +151,7 @@ struct Crew {
                 let seat = (0...).first { !taken.contains($0) }!
                 // Whoever was there before the window opened is already seated, each at another point of their round.
                 workers.append(Worker(task: task, seat: seat, arrived: opening ? -300 - stableHash(task.text) % 900 : frame))
+                workers[workers.count - 1].name = Talk.name(stableHash(task.text), not: [Talk.name(lead)] + (workers + before).map(\.name))
                 if !opening { newcomer = workers.count - 1 }
             }
         }

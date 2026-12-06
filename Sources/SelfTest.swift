@@ -90,7 +90,7 @@ func selfTest() {
     check(Set(office.items.map(\.item)).count == Item.allCases.count, "after half a year the room is full")
     check((0..<Floor.seats).allSatisfy { n in
         let route = Floor.route(from: Floor.door, toSeat: n)
-        return (0..<Floor.length(route)).allSatisfy { d in Floor.walk(route, d).map { !(27...46).contains($0.at.y) || $0.at.x > 135 } ?? false }
+        return (0..<Floor.length(route)).allSatisfy { d in Floor.walk(route, d).map { !(27...46).contains($0.at.y) || $0.at.x > 165 } ?? false }
     }, "nobody walks through the table")
     let team = (0..<Floor.seats).map { TeamTask(text: "task \($0)", kind: .asked) }
     var crew = Crew(), cups: Set<Drink> = [], blocked = false, jumped = false
@@ -107,7 +107,7 @@ func selfTest() {
     }
     check(cups.count == 3, "the team drinks coffee, tea and water")
     check(!blocked && !jumped, "getting a drink goes around the table, step by step")
-    check(SceneView.rows(ScreenLine(text: "short")) == 1 && SceneView.rows(ScreenLine(text: String(repeating: "longer text ", count: 20))) > 4, "long tasks get more rows")
+    check(SceneView.rows(ScreenLine(text: "short")) == 1 && SceneView.rows(ScreenLine(text: String(repeating: "longer text ", count: 30))) > 4, "long tasks get more rows")
     var book = TokenBook()
     let usage = { (id: String, out: Int) in Data(#"{"type":"assistant","message":{"id":"\#(id)","usage":{"input_tokens":1,"cache_creation_input_tokens":9,"cache_read_input_tokens":100,"output_tokens":\#(out)}}}"#.utf8) }
     for (line, file) in [(usage("a", 2), "1"), (usage("a", 5), "1"), (usage("b", 5), "1"), (usage("a", 5), "copy"), (usage("b", 5), "copy")] { book.read(line, file: file, project: "p") }
@@ -137,6 +137,11 @@ func selfTest() {
     check(Usage(usageText).session == .init(percent: 33, resets: "Dec 7 at 3:50am") && Usage(usageText).week?.percent == 55, "the usage page is read")
     let brightness = { (hour: Int) in Scene(state: .typing, look: 1, frame: 0, hour: hour, crew: Crew(), items: [], screen: []).px.reduce(0.0) { $0 + Double($1 >> 8 & 255) } }
     check([7, 18, 23].allSatisfy { (0.6..<1).contains(brightness($0) / brightness(12)) }, "evening and night are darker, not dark")
+    check(["film-app", "video-editor", "bakkerij", "website", "pixel-theater", "notes"].map { Theme($0) } == [.film, .film, .food, .design, .stage, .plain], "an office fits its project")
+    check(Theme.of("notes", title: "Plan the trip") == .travel && Theme.of("film-app", title: "Plan the trip") == .film, "the name of a project comes before the title")
+    let said = (Talk.team + Talk.themed.values.flatMap { $0 }).flatMap { [$0.0, $0.1] } + Talk.hello + ([.typing, .thinking, .waiting, .stuck, .done] as [State]).flatMap { Talk.reply($0)! }
+    check(said.allSatisfy { Talk.fill($0, "Noor", "Finn").count <= 36 } && Talk.names.allSatisfy { $0.count <= 4 && $0.uppercased().allSatisfy { Art.letters[$0] != nil } }, "names and talk fit")
+    check(Set(crew.workers.map(\.name) + [Talk.name(0)]).count == crew.workers.count + 1, "nobody in a room has the same name")
     let phrases = ["Bash", "Edit", "Read", "Grep", "WebSearch", "Agent"].map(toolPhrase)
     check(phrases.allSatisfy { Thoughts.doing[$0] != nil && Art.tools[$0] != nil }, "every kind of work has an icon and thoughts")
     check((Thoughts.doing.values.flatMap { $0 } + Thoughts.about.flatMap(\.thoughts)).allSatisfy { $0.count <= 36 }, "every thought fits in the bubble")

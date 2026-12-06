@@ -6,7 +6,7 @@ enum Item: String, Codable, CaseIterable {
 
     /// Where somebody stands to put it down, in pixels from the left.
     var spot: Int { [.plant: 22, .clock: 95, .picture: 76, .lamp: 60, .rug: 70, .cactus: 8, .cat: 100, .lights: 60, .books: 94, .ivy: 28,
-                       .beanbag: 120, .skateboard: 6, .dog: 30][self]! }
+                       .beanbag: 150, .skateboard: 6, .dog: 30][self]! }
     var name: String {
         [.plant: "a plant", .clock: "a clock", .picture: "a picture frame", .lamp: "a lamp", .rug: "a rug", .cactus: "a cactus",
          .cat: "the office cat", .lights: "a string of lights", .books: "a bookshelf",
