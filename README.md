@@ -50,7 +50,8 @@ for it to read. The conversation so far, which is sent again with every step, is
 hold the mouse on a room or on the total to see it. Counting starts with the transcripts that are on your Mac when you first open it.
 
 **And for fun:** people get coffee, tea or water and think about what they are doing, the light follows the time of day, a finished
-session gets confetti and a sound, and over about five months the workers fill the room with a plant, a clock, a cat and more.
+session gets confetti and a sound. Every project has its own wallpaper, floor, curtains and posters, and over about five months the
+workers bring thirteen things along, from a plant and a clock to a skateboard and the office dog.
 
 ## What you can do
 

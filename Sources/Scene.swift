@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import IOSurface
 
 /// One entry on the big board. The window writes the text, the scene draws the screen around it.
 struct ScreenLine: Equatable {
@@ -20,6 +21,17 @@ struct ScreenLine: Equatable {
 enum Daylight {
     case morning, day, evening, night
     init(hour: Int) { self = (6..<9).contains(hour) ? .morning : (9..<17).contains(hour) ? .day : (17..<20).contains(hour) ? .evening : .night }
+}
+
+/// The style of an office: every project has its own, whatever the state does to the colour of the walls.
+struct Decor {
+    var paper, floor: Int
+    var fabric, rug: UInt32
+    init(_ n: Int) {
+        (paper, floor) = (n % 4, n / 4 % 3)
+        fabric = [0xC2453F, 0x2F8F83, 0xE0B23C, 0x6A5ACD][n / 12 % 4]
+        rug = [0xB9425A, 0x3F7F94, 0x5E8C4F, 0x8A5BA8][n / 48 % 4]
+    }
 }
 
 /// One office you look into from the front, 150 pixels wide between its side walls. A team makes it deeper, a longer list on the screen makes the wall higher.
@@ -93,11 +105,22 @@ struct Scene {
 
     private mutating func dim(_ keep: Double) { px = px.map { Scene.shade($0, keep) } }
 
+    /// For the screen. The graphics chip takes this as it is, while macOS converts the colours of an image for every frame.
+    func surface() -> IOSurface? {
+        let size = Scene.fullWidth * 4
+        guard let surface = IOSurface(properties: [.width: Scene.fullWidth, .height: height + Scene.ceiling, .bytesPerElement: 4, .pixelFormat: 0x42475241 as UInt32]) else { return nil }
+        surface.lock(options: [], seed: nil)
+        px.map { $0 | 0xFF000000 }.withUnsafeBytes { from in
+            for y in 0..<height + Scene.ceiling { memcpy(surface.baseAddress + y * surface.bytesPerRow, from.baseAddress! + y * size, size) }
+        }
+        surface.unlock(options: [], seed: nil)
+        return surface
+    }
+
     func image() -> CGImage {
         let bytes = px.withUnsafeBytes { Data($0) }
         return CGImage(width: Scene.fullWidth, height: height + Scene.ceiling, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: Scene.fullWidth * 4,
-                       // In the colours of the screen, or macOS converts every frame.
-                       space: CGDisplayCopyColorSpace(CGMainDisplayID()),
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                        provider: CGDataProvider(data: bytes as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
     }
@@ -106,9 +129,9 @@ struct Scene {
 
     /// `frame` runs at eight per second; 0 means a still picture.
     /// `doing` is what the lead uses, `party` the frames since something got done, `thought` whose thought it is (a seat, or nil
-    /// for the lead) and how wide its text.
+    /// for the lead) and how wide its text. `decor` is the style of the office.
     init(state: State, look: Int, frame: Int, hour: Int, crew: Crew, items: [Item], screen: [ScreenLine],
-         doing: String? = nil, party: Int? = nil, thought: (seat: Int?, width: Int)? = nil) {
+         doing: String? = nil, party: Int? = nil, thought: (seat: Int?, width: Int)? = nil, decor: Int = 0) {
         let team = !crew.workers.isEmpty, tick = frame / 2, blink = tick % 4 < 2
         wall = max(2, screen.reduce(0) { $0 + $1.rows }) * Scene.row + 12 + Scene.strip
         let taped = state == .cutoff || state == .stopped
@@ -118,9 +141,15 @@ struct Scene {
         let busy = state == .typing || state == .thinking, daylight = Daylight(hour: hour)
         let jump = party == nil ? 0 : [0, 2, 3, 2][frame / 2 % 4]
 
-        room(state, daylight)
+        // The empty office stays the same, so it is only drawn once.
+        let key = [wall, height, decor, team ? 1 : 0, Int(Scene.wall(state)), daylight.hashValue]
+        if let empty = Scene.rooms[key] { px = empty } else {
+            room(state, daylight, Decor(decor), team: team)
+            if Scene.rooms.count > 60 { Scene.rooms = [:] }
+            Scene.rooms[key] = px
+        }
         let visible = items.filter { crew.isDown($0, frame) }
-        for item in visible { draw(item, team: team, tick: tick) }
+        for item in visible { draw(item, Decor(decor), team: team, tick: tick) }
         board(state, screen)
         drinks()
 
@@ -239,6 +268,7 @@ struct Scene {
             }
         }
     }
+    private static var rooms: [[Int]: [UInt32]] = [:]
     private static var glows: [[Int]: [UInt32]] = [:]
 
     /// Ceiling and side walls, coming towards you. Drawn last: whoever leaves disappears behind the door post.
@@ -259,6 +289,12 @@ struct Scene {
                 rect(x, bottom - 4, 1, 4, Scene.shade(color, (side - 0.14) * lit))
                 rect(x, top, 1, 1, Scene.line)
                 rect(x, bottom - 1, 1, 2, Scene.line)
+                // A picture on the left wall, seen from the side.
+                if x < 0, (2...6).contains(i) {
+                    let (from, to) = (wall - 41 + i, wall - 19 - i)
+                    rect(x, from, 1, to - from, i == 2 || i == 6 ? Scene.line : Scene.shade([0xF6E7C8, 0xE86A4A, 0x3B7A78][i - 3], lit))
+                    for y in [from, to] { dot(x, y, Scene.line) }
+                }
                 // The door everybody comes in through.
                 if x > Scene.width, (2...6).contains(i) {
                     rect(x, bottom - 31, 1, 30, i == 2 || i == 6 ? Scene.line : Scene.shade(0x8B5530, lit))
@@ -282,17 +318,42 @@ struct Scene {
 
     // MARK: Furniture
 
-    private mutating func room(_ state: State, _ daylight: Daylight) {
-        let color = Scene.wall(state)
+    private mutating func room(_ state: State, _ daylight: Daylight, _ decor: Decor, team: Bool) {
+        let color = Scene.wall(state), w = wall
         rect(0, 0, Scene.width, wall, color)
-        rect(0, wall - 3, Scene.width, 3, Scene.shade(color, 0.82))
-        for y in stride(from: wall + 6, to: height, by: 7) {
-            rect(-Scene.side, y, Scene.fullWidth, 1, 0xA06B40)
-            for x in stride(from: (y - wall) * 5 % 37 - Scene.side, to: Scene.width + Scene.side, by: 37) { rect(x, y - 6, 1, 6, 0xA06B40) }
+        let soft = Scene.shade(color, 0.94), groove = Scene.shade(color, 0.84)
+        switch decor.paper {
+        case 0: for x in stride(from: 3, to: Scene.width, by: 10) { rect(x, 0, 5, w, soft) }
+        case 1:
+            rect(0, w - 11, Scene.width, 8, Scene.shade(color, 0.9))
+            rect(0, w - 12, Scene.width, 1, groove)
+            for x in stride(from: 5, to: Scene.width, by: 7) { rect(x, w - 10, 1, 7, groove) }
+        case 2: for y in stride(from: 1, to: w - 4, by: 5) { for x in stride(from: 2 + y % 2 * 4, to: Scene.width, by: 8) { rect(x, y, 2, 2, soft) } }
+        default:
+            for y in stride(from: 3, to: w - 3, by: 4) {
+                rect(0, y, Scene.width, 1, soft)
+                for x in stride(from: y / 4 % 2 * 5, to: Scene.width, by: 10) { rect(x, y - 3, 1, 3, soft) }
+            }
         }
+        rect(0, wall - 3, Scene.width, 3, Scene.shade(color, 0.82))
+        let left = -Scene.side, right = Scene.width + Scene.side
+        switch decor.floor {
+        case 0:
+            for y in stride(from: wall + 6, to: height, by: 7) {
+                rect(left, y, Scene.fullWidth, 1, 0xA06B40)
+                for x in stride(from: (y - wall) * 5 % 37 + left, to: right, by: 37) { rect(x, y - 6, 1, 6, 0xA06B40) }
+            }
+        case 1:
+            rect(left, w, Scene.fullWidth, height - w, 0xD3C9B6)
+            for (row, y) in stride(from: w, to: height, by: 5).enumerated() { for x in stride(from: left + row % 2 * 10, to: right, by: 20) { rect(x, y, 10, 5, 0xBBAF9A) } }
+        default:
+            rect(left, w, Scene.fullWidth, height - w, 0x8A93A3)
+            for y in stride(from: w + 1, to: height, by: 2) { for x in stride(from: left + y * 7 % 11, to: right, by: 11) { dot(x, y, 0x7B8494) } }
+        }
+        let shadow = px[(w + 3 + Scene.ceiling) * Scene.fullWidth + Scene.side + 1]
         rect(0, wall, Scene.width, 1, Scene.line)
         // The shadow of the back wall and of the board.
-        rect(0, wall + 1, Scene.width, 2, 0x96643C)
+        rect(0, wall + 1, Scene.width, 2, Scene.shade(shadow, 0.82))
         rect(5, wall - Scene.strip, 142, 1, Scene.shade(color, 0.8))
 
         // Outside is the real time of day.
@@ -307,6 +368,52 @@ struct Scene {
             rect(6, top + 9, 7, 2, Scene.white)
         }
         rect(12, top + 1, 1, 13, Scene.white)
+
+        // Curtains, with the folds a bit darker.
+        rect(1, top - 1, 24, 1, 0x6B4A2E)
+        for x in [2, 20] {
+            block(x, top, 4, 15, decor.fabric)
+            rect(x + 1, top, 1, 15, Scene.shade(decor.fabric, 0.8))
+        }
+        // Mugs above the coffee.
+        rect(111, w - 18, 24, 1, 0x7C4A28)
+        for (i, mug) in [0xF2EFE4, 0xD6455D, 0x3B82C4, 0xF2EFE4, 0xE3C23F].enumerated() { rect(113 + i * 4 + (i > 2 ? 1 : 0), w - 21, 3, 3, UInt32(mug)) }
+        // At the door.
+        let mat = team ? w + Floor.aisle - 3 : w + 23
+        rect(138, mat, 20, 5, Scene.shade(decor.fabric, 0.7))
+        rect(139, mat + 1, 19, 3, Scene.shade(decor.fabric, 0.85))
+        if team {
+            poster(decor.paper, 39, top)
+            poster(decor.paper + 1 + decor.floor, 55, top)
+        } else {
+            // A bin under the desk, with a page that did not work out.
+            block(50, w + 13, 5, 6, 0x9AA1AE)
+            for x in [51, 53] { rect(x, w + 14, 1, 5, 0x7B8290) }
+            rect(51, w + 11, 3, 2, Scene.white)
+        }
+    }
+
+    private mutating func poster(_ n: Int, _ x: Int, _ y: Int) {
+        let paper: [UInt32] = [0xF6E7C8, 0x27335C, 0xF2EFE4, 0xE86A4A]
+        block(x, y, 11, 14, paper[n % 4])
+        switch n % 4 {
+        case 0: // a sun behind the hills
+            rect(x + 3, y + 3, 5, 5, 0xF0703C)
+            rect(x, y + 8, 11, 6, 0x3B7A78)
+            rect(x + 2, y + 7, 4, 1, 0x3B7A78)
+        case 1: // a rocket
+            sprite(["..r..", ".www.", ".wbw.", ".www.", "rwwwr", "r.y.r", "..y.."], x + 3, y + 3, ["r": 0xE5484D, "w": Scene.white, "b": 0x66B8FF, "y": 0xFFD23F], outlined: false)
+            for (i, j) in [(1, 2), (9, 4), (1, 10), (9, 11)] { dot(x + i, y + j, 0xF6EFC8) }
+        case 2: // shapes
+            rect(x + 1, y + 1, 5, 6, 0xD6455D)
+            rect(x + 7, y + 1, 3, 3, 0xE3C23F)
+            rect(x + 4, y + 8, 6, 5, 0x3B5BA5)
+            rect(x + 1, y + 9, 2, 4, Scene.line)
+        default: // a cup of coffee
+            rect(x + 2, y + 6, 6, 5, Scene.white)
+            rect(x + 8, y + 7, 1, 2, Scene.white)
+            for i in [3, 6] { rect(x + i, y + 2, 1, 3, 0xF6C8B4) }
+        }
     }
 
     private mutating func table(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
@@ -393,7 +500,7 @@ struct Scene {
         rect(x + 1, y + 4, 5, 1, 0xFFF1B0)
     }
 
-    private mutating func draw(_ item: Item, team: Bool, tick: Int) {
+    private mutating func draw(_ item: Item, _ decor: Decor, team: Bool, tick: Int) {
         let w = wall, top = w - 22, x: Int, y: Int
         switch item {
         case .lamp: break // stands on the table, which comes later
@@ -422,12 +529,27 @@ struct Scene {
             }
         case .rug:
             let (left, top, width, depth) = team ? (24, w + 40, 118, 19) : (50, w + 9, 84, 17)
-            rect(left, top, width, depth, 0x9C3347)
+            rect(left, top, width, depth, Scene.shade(decor.rug, 0.82))
             rect(left + 2, top + 2, width - 4, depth - 4, 0xE0B65C)
-            rect(left + 3, top + 3, width - 6, depth - 6, 0xB9425A)
+            rect(left + 3, top + 3, width - 6, depth - 6, decor.rug)
+            for x in stride(from: left + 9, to: left + width - 9, by: 12) { rect(x, top + depth / 2 - 1, 3, 3, Scene.shade(decor.rug, 0.82)) }
         case .cat:
             (x, y) = team ? (8, w + 46) : (96, w + 19)
             sprite(tick % 16 < 8 ? Art.cat : Art.catBreathing, x, y, ["o": 0xE59A48, "d": 0xB9702B, "k": Scene.line])
+        case .ivy:
+            rect(25, top + 5, 12, 1, 0x7C4A28)
+            block(29, top + 2, 4, 2, 0xE8E4DA)
+            sprite([".gg.gdg.", "gdg..gg.", "g......d", "g......g", "d......g", ".......d"], 27, top, ["g": 0x4FA85A, "d": 0x2F7A45], outlined: false)
+        case .beanbag:
+            (x, y) = team ? (2, w + 5) : (122, w + 11)
+            sprite(Art.beanbag, x, y, ["c": 0x9A78D8, "d": 0x7A5BB5, "l": 0xB79BEA])
+        case .skateboard:
+            block(1, w - 9, 3, 13, 0xF0703C)
+            rect(2, w - 7, 1, 9, 0xFFD23F)
+            for wheel in [w - 7, w + 1] { rect(4, wheel, 1, 2, Scene.white) }
+        case .dog:
+            (x, y) = team ? (3, w + 54) : (20, w + 20)
+            sprite(tick % 24 < 20 ? Art.dog : Art.dogWagging, x, y, ["w": 0xF1DFC0, "b": 0x8A5A34, "k": Scene.line])
         case .lights:
             rect(0, 1, Scene.width, 1, 0x4A4A52)
             for i in 0..<15 {
@@ -591,6 +713,9 @@ enum Art {
     ]
     static let clock = ["..wwwww..", ".wwwkwww.", "wwwwkwwww", "wwwwkwwww", "wwwwkkkww", "wwwwwwwww", "wwwwwwwww", ".wwwwwww.", "..wwwww.."]
     static let cat = ["..........o.o", "..........ooo", "...oodood.kok", "..oodoodooooo", "oooooooooooo.", "d.ooooooooo.."]
+    static let dog = [".........bwwb.", "..wwbbww.bkwkb", ".wwbbbbwwwwkw.", "wwwwbbwwwwww..", "b.wwwwwwwww..."]
+    static let dogWagging = [".........bwwb.", "b.wwbbww.bkwkb", "bwwbbbbwwwwkw.", "wwwwbbwwwwww..", "..wwwwwwwww..."]
+    static let beanbag = ["....cccc.....", "..lllcccccc..", ".llccccccccc.", ".lccdcccccccc", "ccccddccccccc", "cccccdddccccd", "ccccccccddddd", ".ddddddddddd."]
     static let catBreathing = ["..........o.o", "...oodood.ooo", "..oodoodookok", "..oodoodooooo", "oooooooooooo.", "d.ooooooooo.."]
     /// By what the window says somebody is doing.
     static let tools: [String: [String]] = [

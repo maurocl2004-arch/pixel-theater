@@ -20,13 +20,14 @@ func summary(_ sessions: [Session]) -> String {
 // MARK: - One room
 
 final class SceneView: NSView {
-    var image: CGImage? {
+    var picture: Scene? {
         didSet {
-            needsDisplay = true
-            if oldValue?.height != image?.height { invalidateIntrinsicContentSize() }
+            // Many frames are the same as the one before.
+            if oldValue?.px != picture?.px { needsDisplay = true }
+            if oldValue?.height != picture?.height { invalidateIntrinsicContentSize() }
         }
     }
-    override var intrinsicContentSize: NSSize { NSSize(width: (image?.width ?? 0) * Scene.scale, height: (image?.height ?? 0) * Scene.scale) }
+    override var intrinsicContentSize: NSSize { picture.map { NSSize(width: Scene.fullWidth * Scene.scale, height: ($0.height + Scene.ceiling) * Scene.scale) } ?? .zero }
 
     /// Writes the lines on the board.
     var lines: [ScreenLine] = [] {
@@ -98,10 +99,10 @@ final class SceneView: NSView {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         layer?.magnificationFilter = .nearest
-        layer?.contents = image
+        layer?.contents = picture?.surface()
     }
     override func draw(_ dirtyRect: NSRect) {
-        guard let image, let context = NSGraphicsContext.current?.cgContext else { return }
+        guard let image = picture?.image(), let context = NSGraphicsContext.current?.cgContext else { return }
         context.interpolationQuality = .none
         context.translateBy(x: 0, y: bounds.height)
         context.scaleBy(x: 1, y: -1)
@@ -132,7 +133,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
     private lazy var dismissButton = NSButton(title: "Dismiss", target: self, action: #selector(dismissRoom))
     private lazy var okButton = NSButton(title: "OK", target: self, action: #selector(giveOK))
     private var answered: Prompt?, replied: Question?
-    private var crew = Crew(), frameNumber = 0, shown: [UInt32] = []
+    private var crew = Crew(), frameNumber = 0
     private var opening = false, wasBusy = false, showsSummary = false
     private var party: Int?
     private var thought: (slot: Int, seat: Int?, text: String)?
@@ -256,10 +257,8 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         think(frame)
         let picture = Scene(state: session.state, look: stableHash(session.id), frame: frame, hour: Calendar.current.component(.hour, from: Date()), crew: crew,
                             items: session.items.map(\.item), screen: scene.lines, doing: session.detail, party: party.map { frame - $0 },
-                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text)) })
-        // Many frames are the same as the one before, and showing one costs more than drawing it.
-        if picture.px != shown { scene.image = picture.image() }
-        shown = picture.px
+                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text)) }, decor: stableHash(session.project))
+        scene.picture = picture
         scene.show(thought?.text, at: picture.bubble)
     }
 
@@ -915,7 +914,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     resume: e.0 == .stopped ? "echo This is only a demo" : nil,
                     hint: e.0 == .cutoff ? continueHint : e.0 == .stopped ? resumeHint : nil, tasks: tasks, isOver: e.0 == .done, steps: 14 + i * 9,
                     summary: e.0 == .done ? ["The office window is finished and tested.", "Changed: Scene.swift, main.swift"] : [],
-                    items: Item.allCases.prefix(i + 2).map { Keepsake(item: $0, since: Date()) },
+                    items: Item.allCases.prefix(e.0 == .typing || e.0 == .done ? 99 : i + 3).map { Keepsake(item: $0, since: Date()) },
                     tokens: Tokens(written: 41_000 * (i + 1), read: 380_000 * (8 - i), reread: 0),
                     prompt: e.1.hasPrefix("Needs") ? Prompt(request: "Bash command\nCompress the hero video\nffmpeg -i hero.mov -crf 26 hero.mp4\nDo you want to proceed?", screen: "") : nil,
                     question: e.1 != "Has a question" ? nil : Question(text: "Which photo goes on the front page?", choices: [
