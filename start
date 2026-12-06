@@ -1,0 +1,24 @@
+#!/bin/zsh
+# Builds the app when the source changed, then opens the window (replacing one that is already open).
+set -e
+cd "${0:A:h}"
+bundle="Pixel Theater.app"
+app=$bundle/Contents/MacOS/PixelTheater
+
+if [[ ! -x $app || -n $(find Sources App -type f -newer $app) ]]; then
+  echo "Building..."
+  mkdir -p $bundle/Contents/{MacOS,Resources}
+  swiftc -O -o $app Sources/*.swift
+  cp App/Info.plist $bundle/Contents/
+  cp App/AppIcon.icns $bundle/Contents/Resources/
+  codesign --force --sign - $bundle 2>/dev/null
+fi
+
+case "$1" in
+  --test|--list) exec $app "$1" ;;
+esac
+
+pkill -x PixelTheater || true
+[[ "$1" == --stop ]] && exit 0
+nohup $app "$@" >/dev/null 2>&1 &!
+echo "Pixel Theater is open. Close its window to quit."

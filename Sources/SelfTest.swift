@@ -1,0 +1,145 @@
+import Foundation
+
+/// Run with `./start --test`. The entries below copy the shape of real transcript lines.
+func selfTest() {
+    func transcript(_ lines: String...) -> Transcript { lines.reduce(into: Transcript()) { $0.read(Data($1.utf8)) } }
+    func read(_ lines: String...) -> Event { lines.reduce(into: Transcript()) { $0.read(Data($1.utf8)) }.event }
+    func state(_ e: Event, _ status: String?, for waiting: String? = nil, alive: Bool = true, quiet: TimeInterval = 10) -> State? {
+        decide(e, status: status, waitingFor: waiting, alive: alive, quiet: quiet)?.0
+    }
+    func check(_ ok: Bool, _ what: String) {
+        guard ok else { print("FAILED: \(what)"); exit(1) }
+        print("ok  \(what)")
+    }
+
+    let prompt = #"{"type":"user","message":{"content":"fix the header"}}"#
+    let tool = #"{"type":"assistant","message":{"id":"m1","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash"}]}}"#
+    let second = #"{"type":"assistant","message":{"id":"m1","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t2","name":"Read"}]}}"#
+    let result = #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#
+    let end = #"{"type":"assistant","message":{"id":"m2","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"All set."}]}}"#
+    let question = #"{"type":"assistant","message":{"model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"Blue or **red?**"}]}}"#
+    let retry = #"{"type":"system","subtype":"api_error","retryAttempt":4,"maxRetries":10}"#
+    let dropped = #"{"type":"assistant","isApiErrorMessage":true,"error":"server_error","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"}]}}"#
+    let limit = #"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your 5-hour limit · resets 10:10pm (Europe/Brussels)"}]}}"#
+    let escape = #"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#
+    let filler = #"{"type":"assistant","message":{"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"No response requested."}]}}"#
+    let slash = #"{"type":"user","message":{"content":"<command-name>/model</command-name>"}}"#
+    let noise = #"{"type":"system","subtype":"turn_duration"}"#
+
+    check(state(read(prompt, tool), "busy") == .typing, "a running tool is typing")
+    check(state(read(prompt, tool, result), "busy") == .thinking, "after a tool result it is thinking")
+    check(read(prompt, tool, second, result) == .tool("Read"), "with two tools, the unfinished one counts")
+    check(read(prompt, tool, second) == .tool("Bash"), "with two open tools, the first one counts")
+    check(read(prompt, tool, result, end) == .ended(asksQuestion: false), "old tools do not hide the ending")
+    check(state(read(prompt, tool), "waiting", for: "permission prompt") == .waiting, "a permission prompt is waiting")
+    check(state(read(prompt, tool), "busy", quiet: 400) == .stuck, "a silent running task is stuck")
+    check(state(read(prompt, end, noise), "idle") == .done, "a finished turn is done")
+    check(state(read(prompt, end, slash), "idle", quiet: 900) == .done, "a slash command does not undo done")
+    check(state(read(prompt, question), "idle") == .waiting, "a closing question is waiting")
+    check(state(read(prompt, retry), "busy") == .cutoff, "retrying the connection is cut off")
+    check(state(read(prompt, retry, tool), "busy") == .typing, "a retry that worked is forgotten")
+    check(state(read(prompt, dropped, noise), "idle") == .cutoff, "a dropped connection is cut off")
+    check(state(read(prompt, dropped, prompt), "busy") == .thinking, "continuing after a drop is thinking")
+    check(decide(read(prompt, limit), status: "idle", waitingFor: nil, alive: true, quiet: 10)! == (.failed, "Usage limit, resets 10:10pm"), "a usage limit fails and says when it resets")
+    check(state(read(prompt, tool, escape), "idle") == .stopped, "Esc is stopped")
+    check(state(read(prompt, tool, result, filler), "idle") == .stopped, "a reopened unfinished session is stopped")
+    check(state(read(prompt, tool), nil, alive: false) == .stopped, "a closed Terminal mid-task is stopped")
+    check(state(read(prompt, dropped), nil, alive: false) == .cutoff, "a closed Terminal after a drop is cut off")
+    check(state(read(prompt, end), nil, alive: false) == nil, "a closed finished session leaves the office")
+
+    let enqueue = #"{"type":"queue-operation","operation":"enqueue","content":"add a footer"}"#
+    let absorb = #"{"type":"queue-operation","operation":"remove","content":"add a footer"}"#
+    let added = #"{"type":"attachment","attachment":{"type":"queued_command","humanTurn":true,"prompt":"add a footer"}}"#
+    let carryOn = #"{"type":"user","message":{"content":"continue"}}"#
+    check(transcript(prompt, tool, enqueue).queue == ["add a footer"], "a task sent while busy waits in line")
+    let two = transcript(prompt, tool, enqueue, absorb, added)
+    check(two.queue.isEmpty && two.tasks == ["fix the header", "add a footer"], "once picked up it joins the team")
+    check(transcript(prompt, added, dropped, carryOn).tasks.count == 2, "continue after a drop keeps the team")
+    check(transcript(prompt, added, end, prompt).tasks == ["fix the header"], "a new turn starts a new team")
+    check(cleanPrompt("<system-reminder>\nx\n</system-reminder>[Image #5] make it\nblue") == "make it blue", "prompts are cleaned up")
+    let rule = String(repeating: "─", count: 40)
+    let dialog = { (choice: String, command: String) in
+        "⏺ Making a file\n\(rule)\n Bash command\n╌╌╌╌╌╌\n \(command)\n╌╌╌╌╌╌\n Do you want to proceed?\n\(choice)\n   4. No\n\n Esc to cancel · Tab to amend\n"
+    }
+    let yes = " ❯ 1. Yes\n   2. Yes, and always allow", always = "   1. Yes\n ❯ 2. Yes, and always allow"
+    check(findPrompt(on: dialog(yes, "touch a.txt"))?.request == "Bash command\ntouch a.txt\nDo you want to proceed?", "a permission prompt is read from the screen")
+    check(findPrompt(on: dialog(always, "touch a.txt")) == nil, "no OK when return would mean always allow")
+    check(findPrompt(on: dialog(yes, String(repeating: "x", count: 700))) == nil, "no OK for a request too long to show")
+    check(findPrompt(on: dialog(yes, "echo\n " + rule + "\n rm -rf b"))?.request.contains("echo") == true, "a line inside the command cannot hide the rest")
+    check(findPrompt(on: dialog(yes, "touch a.txt") + rule + "\n❯ \n" + rule) == nil, "no OK for a prompt that is already answered")
+    let display = NSRect(x: 0, y: 0, width: 1400, height: 800)
+    check(Edge.at(NSPoint(x: 700, y: 790), in: display, was: .right) == .top, "dropped at the top it becomes a row")
+    check(Edge.at(NSPoint(x: 5, y: 400), in: display, was: .top) == .left, "dropped at the side it is stacked")
+    check(Edge.at(NSPoint(x: 700, y: 400), in: display, was: .right) == .free, "dropped in the middle it stays there")
+    let top = #"{"type":"attachment","attachment":{"type":"queued_command","humanTurn":true,"prompt":"\#(Order.first.message("add a footer"))"}}"#
+    let skip = #"{"type":"queue-operation","operation":"enqueue","content":"\#(Order.skip.message("fix the header"))"}"#
+    check(transcript(prompt, tool, added, top).jobs.map(\.text) == ["add a footer", "fix the header"], "a task can be put on top")
+    check(transcript(prompt, tool, added, skip).jobs.map(\.text) == ["add a footer"], "a task can be removed")
+    let skipShort = #"{"type":"queue-operation","operation":"enqueue","content":"\#(Order.skip.message("fix"))"}"#
+    check(transcript(prompt, tool, added, skipShort).jobs.count == 2, "a task that only starts the same is not removed")
+    check(emptyInput(on: "x\n\(rule)\n❯\u{a0}\n\(rule)\n  auto mode") != nil, "an empty prompt can be typed in")
+    check(emptyInput(on: "x\n\(rule)\n❯\u{a0}Press up to edit queued messages, Enter to send them now\n\(rule)\n") != nil, "the hint for queued messages counts as empty")
+    check(emptyInput(on: "x\n\(rule)\n❯\u{a0}half a thou\n\(rule)\n") == nil, "a prompt in use is left alone")
+    check(emptyInput(on: dialog(yes, "touch a.txt")) == nil, "nothing is typed into a permission prompt")
+    let start = Date(timeIntervalSince1970: 0), days = { (n: Double) in start + n * 86400 }
+    var office = Office(project: "p", began: start, lastWorker: start, now: start)
+    check(office.items.isEmpty && office.welcome(workerAt: days(0.1), project: "p", now: days(0.1)) && office.items.count == 1, "the first new worker brings something")
+    _ = office.welcome(workerAt: days(1), project: "p", now: days(1))
+    check(office.items.count == 1, "the next one waits for its time")
+    for n in 2..<200 { _ = office.welcome(workerAt: days(Double(n)), project: "p", now: days(Double(n))) }
+    check(Set(office.items.map(\.item)).count == Item.allCases.count, "after half a year the room is full")
+    check((0..<Floor.seats).allSatisfy { n in
+        let route = Floor.route(from: Floor.door, toSeat: n)
+        return (0..<Floor.length(route)).allSatisfy { d in Floor.walk(route, d).map { !(27...46).contains($0.at.y) || $0.at.x > 135 } ?? false }
+    }, "nobody walks through the table")
+    let team = (0..<Floor.seats).map { TeamTask(text: "task \($0)", kind: .asked) }
+    var crew = Crew(), cups: Set<Drink> = [], blocked = false, jumped = false
+    crew.update(team: team, items: [], frame: 1)
+    for worker in crew.workers {
+        var last = worker.now(1, roams: true).step?.at ?? Floor.seat(worker.seat)
+        for frame in 1..<9000 {
+            let now = worker.now(frame, roams: true), at = now.step?.at ?? Floor.seat(worker.seat)
+            if let cup = now.cup { cups.insert(cup) }
+            blocked = blocked || (27...46).contains(at.y) && at.x <= 135
+            jumped = jumped || abs(at.x - last.x) + abs(at.y - last.y) > 1
+            last = at
+        }
+    }
+    check(cups.count == 3, "the team drinks coffee, tea and water")
+    check(!blocked && !jumped, "getting a drink goes around the table, step by step")
+    check(SceneView.rows(ScreenLine(text: "short")) == 1 && SceneView.rows(ScreenLine(text: String(repeating: "longer text ", count: 20))) > 4, "long tasks get more rows")
+    var book = TokenBook()
+    let usage = { (id: String, out: Int) in Data(#"{"type":"assistant","message":{"id":"\#(id)","usage":{"input_tokens":1,"cache_creation_input_tokens":9,"cache_read_input_tokens":100,"output_tokens":\#(out)}}}"#.utf8) }
+    for (line, file) in [(usage("a", 2), "1"), (usage("a", 5), "1"), (usage("b", 5), "1"), (usage("a", 5), "copy"), (usage("b", 5), "copy")] { book.read(line, file: file, project: "p") }
+    book.read(usage("c", 5), file: "2", project: "q")
+    check(book.projects["p"] == Tokens(written: 10, read: 20, reread: 200), "every message counts once, with its last count")
+    check(book.total.used == 45 && Tokens.short(11_358_000) == "11.4M", "the total adds up the projects")
+    check(["yes", "Continue.", "go on", "if you were cut off somewhere go on", "Resume this session. Check what is left"].allSatisfy { !isTask($0) }, "an answer is not a task")
+    check(["add a continue button", "the text is cut off", "ok, now make it blue"].allSatisfy(isTask), "a real task is not mistaken for an answer")
+    let long = "put them around the same desk but give them a bigger room where they can walk around and it would be fun to see the room change when a new worker brings a plant"
+    check(shortened(long).count <= 106 && shortened(long).hasPrefix("Put them around the same desk") && shortened(long).hasSuffix("…"), "a long task is shortened")
+    check(cleanPrompt("build these <pasted_content id=\"a1\">\nOne\nTwo</pasted_content id=\"a1\">") == "build these One Two", "pasted text counts, its marks do not")
+    check(shortened("can you please fix the header") == "Fix the header", "the polite start is left out")
+    check(shortened("The files were not written because it was too long. Write them again, one at a time, with the other tool this time, and then finish it") == "The files were not written because it was too long.", "whole sentences if possible")
+    let sort = #"{"type":"attachment","attachment":{"type":"queued_command","humanTurn":true,"prompt":"\#(Order.sort(["add a footer", "fix the header"]))"}}"#
+    let change = #"{"type":"attachment","attachment":{"type":"queued_command","humanTurn":true,"prompt":"\#(Order.change("add a footer", to: "add a blue footer"))"}}"#
+    check(transcript(prompt, tool, added, change).jobs.map(\.text) == ["fix the header", "add a blue footer"], "a task can be changed")
+    check(transcript(prompt, tool, added, sort).jobs.map(\.text) == ["add a footer", "fix the header"], "dragged tasks keep their order")
+    let list = { (head: String, box: String, more: String) in "x\n\(rule)\n \(head)\n\nWhich fruit\ndo you want?\n\n❯ 1. \(box)Apple\n     Crisp and\n     easy.\n  2. \(box)Pear\n  3. \(box)Type something.\n\(more)\(rule)\n  4. Chat about this\n\nEnter to select · Esc to cancel\n\n" }
+    let fruit = findQuestion(on: list("☐ Fruit", "", ""))
+    check(fruit?.text == "Which fruit do you want?" && fruit?.choices == [.init(label: "Apple", about: "Crisp and easy."), .init(label: "Pear")] && fruit?.list?.chat == "4", "a list of choices is read from the screen")
+    check(findQuestion(on: list("←  ☐ Fruit  ☐ Drink  ✔ Submit  →", "", ""))?.choices == [], "several questions are answered in words")
+    check(findQuestion(on: list("☐ Fruit", "[ ] ", "     Submit\n"))?.choices == [], "so is one with several answers")
+    check(findQuestion(on: list("☐ Fruit", "", "") + "more output") == nil && findQuestion(on: dialog(yes, "touch a.txt")) == nil, "an old list or a permission prompt is not a question")
+    check(Question(endOf: "All done.\n\nShall I also do the **footer**? It takes a minute.")?.text == "Shall I also do the footer? It takes a minute.", "a question at the end is found")
+    check(Question(endOf: "Why? Because.\n\nAll done, see http://a.b/?q=1 for more.") == nil, "a link is not a question")
+    let usageText = "Current session: 33% used · resets Dec 7 at 3:50am (Europe/Brussels)\nCurrent week (all models): 55% used · resets Dec 9 at 7pm (Europe/Brussels)"
+    check(Usage(usageText).session == .init(percent: 33, resets: "Dec 7 at 3:50am") && Usage(usageText).week?.percent == 55, "the usage page is read")
+    let brightness = { (hour: Int) in Scene(state: .typing, look: 1, frame: 0, hour: hour, crew: Crew(), items: [], screen: []).px.reduce(0.0) { $0 + Double($1 >> 8 & 255) } }
+    check([7, 18, 23].allSatisfy { (0.6..<1).contains(brightness($0) / brightness(12)) }, "evening and night are darker, not dark")
+    let phrases = ["Bash", "Edit", "Read", "Grep", "WebSearch", "Agent"].map(toolPhrase)
+    check(phrases.allSatisfy { Thoughts.doing[$0] != nil && Art.tools[$0] != nil }, "every kind of work has an icon and thoughts")
+    check((Thoughts.doing.values.flatMap { $0 } + Thoughts.about.flatMap(\.thoughts)).allSatisfy { $0.count <= 36 }, "every thought fits in the bubble")
+    check(projectFolder(cwd: "/Users/me/my.app/src/ui", storedIn: "-Users-me-my-app") == "/Users/me/my.app", "resume starts in the project folder")
+    check(shellQuote("/tmp/it's") == #"'/tmp/it'\''s'"#, "resume paths are quoted")
+}

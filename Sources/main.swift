@@ -1,0 +1,946 @@
+import AppKit
+
+let windowWidth = CGFloat(Scene.fullWidth * Scene.scale), rowHeight = CGFloat(Scene.row * Scene.scale)
+
+func age(_ since: Date) -> String {
+    let minutes = Int(Date().timeIntervalSince(since) / 60)
+    if minutes < 1 { return "now" }
+    return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min"
+}
+
+func summary(_ sessions: [Session]) -> String {
+    let count = { (states: [State]) in sessions.filter { states.contains($0.state) }.count }
+    let parts = [(count([.waiting]), "waiting for you"), (count([.cutoff, .stopped]), "cut off"), (count([.failed]), "failed"),
+                 (count([.stuck]), "stuck")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+    if !parts.isEmpty { return parts.joined(separator: ", ") }
+    let working = count([.typing, .thinking])
+    return working > 0 ? "\(working) working" : sessions.isEmpty ? "Pixel Theater" : "All done"
+}
+
+// MARK: - One room
+
+final class SceneView: NSView {
+    var image: CGImage? {
+        didSet {
+            needsDisplay = true
+            if oldValue?.height != image?.height { invalidateIntrinsicContentSize() }
+        }
+    }
+    override var intrinsicContentSize: NSSize { NSSize(width: (image?.width ?? 0) * Scene.scale, height: (image?.height ?? 0) * Scene.scale) }
+
+    /// Writes the lines on the board.
+    var lines: [ScreenLine] = [] {
+        didSet {
+            guard lines != oldValue else { return }
+            labels.forEach { $0.removeFromSuperview() }
+            labels = []
+            var y = Scene.ceiling + Scene.screenTop
+            for line in lines {
+                let label = SceneView.label(line)
+                label.maximumNumberOfLines = line.rows
+                label.cell?.truncatesLastVisibleLine = true
+                label.toolTip = line.full
+                let indent = lines.contains { $0.seat != nil } ? SceneView.indent : 0
+                let left = CGFloat((Scene.side + Scene.screenLeft) * Scene.scale) + indent - 2
+                label.frame = NSRect(x: left, y: CGFloat(y * Scene.scale) - 1, width: CGFloat((Scene.side + Scene.screenRight) * Scene.scale) - left,
+                                     height: CGFloat(line.rows) * rowHeight + 1)
+                addSubview(label, positioned: .below, relativeTo: thought)
+                labels.append(label)
+                y += line.rows * Scene.row
+            }
+        }
+    }
+    private(set) var labels: [NSTextField] = []
+    private static let indent: CGFloat = 10
+
+    private static func label(_ line: ScreenLine) -> NSTextField {
+        let style = NSMutableParagraphStyle()
+        (style.minimumLineHeight, style.maximumLineHeight) = (rowHeight, rowHeight)
+        let label = NSTextField(wrappingLabelWithString: ""), font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        label.isSelectable = false
+        let color = line.died ? NSColor(srgbRed: 1, green: 0.68, blue: 0.36, alpha: 1) : NSColor(white: line.waits ? 0.72 : 1, alpha: 1)
+        let text = NSMutableAttributedString(string: line.text, attributes: [.font: font, .paragraphStyle: style, .foregroundColor: color])
+        if !line.time.isEmpty {
+            text.append(NSAttributedString(string: "  " + line.time.replacingOccurrences(of: " ", with: "\u{a0}"), attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .paragraphStyle: style, .foregroundColor: NSColor(white: 0.68, alpha: 1)]))
+        }
+        label.attributedStringValue = text
+        return label
+    }
+
+    /// How many rows a line needs on the board.
+    static func rows(_ line: ScreenLine, marked: Bool = true) -> Int {
+        let width = CGFloat((Scene.screenRight - Scene.screenLeft) * Scene.scale) - (marked ? indent : 0) + 2
+        return max(1, Int((label(line).sizeThatFits(NSSize(width: width, height: 1e5)).height / rowHeight).rounded()))
+    }
+
+    func line(at point: NSPoint) -> Int? { labels.firstIndex { $0.frame.contains(point) } }
+
+    /// The text in the thought bubble.
+    private lazy var thought: NSTextField = {
+        let label = NSTextField(labelWithString: "")
+        label.font = .systemFont(ofSize: 10, weight: .medium)
+        label.textColor = NSColor(srgbRed: 0.12, green: 0.11, blue: 0.15, alpha: 1)
+        label.alignment = .center
+        addSubview(label)
+        return label
+    }()
+    func width(ofThought text: String) -> Int { Int((text as NSString).size(withAttributes: [.font: thought.font!]).width) / Scene.scale + 5 }
+    func show(_ text: String?, at bubble: (x: Int, y: Int, width: Int)?) {
+        thought.isHidden = text == nil || bubble == nil
+        guard let text, let bubble else { return }
+        if thought.stringValue != text { thought.stringValue = text }
+        thought.frame = NSRect(x: (bubble.x + Scene.side) * Scene.scale - 2, y: (bubble.y + Scene.ceiling) * Scene.scale + 2, width: bubble.width * Scene.scale + 4, height: 14)
+    }
+
+    override var isFlipped: Bool { true }
+    // On screen the graphics chip does the enlarging, which halves the work. `draw` is for --snapshot.
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.magnificationFilter = .nearest
+        layer?.contents = image
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.interpolationQuality = .none
+        context.translateBy(x: 0, y: bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: bounds)
+    }
+}
+
+/// A text field that gets higher while you type.
+final class GrowingField: NSTextField {
+    override var intrinsicContentSize: NSSize {
+        guard let cell = cell?.copy() as? NSCell else { return super.intrinsicContentSize }
+        cell.stringValue = currentEditor()?.string ?? stringValue
+        return NSSize(width: NSView.noIntrinsicMetric, height: max(22, cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: preferredMaxLayoutWidth, height: 1e4)).height))
+    }
+    override func textDidChange(_ notification: Notification) {
+        super.textDidChange(notification)
+        invalidateIntrinsicContentSize()
+    }
+}
+
+final class RoomView: NSStackView, NSTextFieldDelegate {
+    private let scene = SceneView()
+    private let project = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
+    private let task = NSTextField(labelWithString: ""), time = NSTextField(labelWithString: "")
+    private let hint = NSTextField(labelWithString: ""), asked = NSTextField(wrappingLabelWithString: "")
+    private let request = NSTextField(wrappingLabelWithString: ""), choices = NSStackView(), field = GrowingField()
+    private lazy var resumeButton = NSButton(title: "Resume", target: self, action: #selector(resume))
+    private lazy var dismissButton = NSButton(title: "Dismiss", target: self, action: #selector(dismissRoom))
+    private lazy var okButton = NSButton(title: "OK", target: self, action: #selector(giveOK))
+    private var answered: Prompt?, replied: Question?
+    private var crew = Crew(), frameNumber = 0, shown: [UInt32] = []
+    private var opening = false, wasBusy = false, showsSummary = false
+    private var party: Int?
+    private var thought: (slot: Int, seat: Int?, text: String)?
+    private var pressed: NSEvent?
+    /// The task being dragged, and where on it the pointer is.
+    private var dragged: (line: Int, offset: CGFloat)?
+    /// The task being changed in the text field.
+    private var editing: TeamTask?
+    /// The order the user just made, until the transcript has it too.
+    private var order: (tasks: [String], until: Date)?
+    private(set) var session: Session
+    var onDismiss: (Session) -> Void = { _ in }, onFinish: (Session, TeamTask) -> Void = { _, _ in }
+    /// Whether the user opened the prompt fields.
+    var prompting = false { didSet { if prompting != oldValue { update(session) } } }
+
+    init(_ session: Session) {
+        self.session = session
+        super.init(frame: .zero)
+        let width = windowWidth - 24
+        project.font = .systemFont(ofSize: 13, weight: .semibold)
+        detail.font = .systemFont(ofSize: 12, weight: .medium)
+        for label in [task, time, hint] {
+            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            label.textColor = .secondaryLabelColor
+        }
+        hint.textColor = .labelColor
+        for label in [project, task, hint] {
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        }
+        for button in [resumeButton, dismissButton] { button.controlSize = .small }
+        for button in [resumeButton, okButton] { button.bezelColor = .controlAccentColor }
+        request.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        asked.font = .systemFont(ofSize: 12)
+        for label in [request, asked] {
+            label.isSelectable = false
+            label.preferredMaxLayoutWidth = width
+        }
+        choices.orientation = .vertical
+        choices.alignment = .leading
+        choices.spacing = 3
+        choices.setHuggingPriority(.required, for: .vertical)
+        field.font = .systemFont(ofSize: 12)
+        field.preferredMaxLayoutWidth = width
+        field.cell?.wraps = true
+        field.cell?.isScrollable = false
+        field.target = self
+        field.action = #selector(submit)
+        field.delegate = self
+        field.cell?.sendsActionOnEndEditing = false
+
+        let top = NSStackView(views: [project, detail]), bottom = NSStackView(views: [task, time])
+        let last = NSStackView(views: [hint, resumeButton, dismissButton])
+        let text = NSStackView(views: [top, bottom, asked, choices, request, okButton, field, last])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 6
+        text.setCustomSpacing(2, after: top)
+        text.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 10, right: 12)
+        for line in [top, bottom, last] { line.distribution = .fill }
+        for view in [top, bottom, last, choices, okButton, field] { view.widthAnchor.constraint(equalToConstant: width).isActive = true }
+
+        orientation = .vertical
+        spacing = 0
+        widthAnchor.constraint(equalToConstant: windowWidth).isActive = true
+        setHuggingPriority(.required, for: .vertical)
+        setViews([scene, text], in: .top)
+        scene.setAccessibilityElement(false)
+        update(session)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(_ incoming: Session) {
+        var new = incoming
+        if let order, order.until > Date() { new.tasks = sorted(new.tasks, by: order.tasks) } else { order = nil }
+        session = new
+        if [.typing, .thinking, .stuck].contains(new.state) { wasBusy = true }
+        if new.state == .done, wasBusy {
+            wasBusy = false
+            celebrate()
+        }
+        if new.state != .done { showsSummary = false }
+
+        project.stringValue = new.project
+        detail.stringValue = new.detail + ((new.state == .typing || new.state == .thinking) && new.steps > 0 ? ", step \(new.steps)" : "")
+        task.stringValue = new.task
+        time.stringValue = (new.tokens.map { $0.short + " tokens, " } ?? "") + age(new.since)
+        toolTip = new.task + (new.resume != nil ? "\nClick to resume it in a new Terminal window" : new.state == .done && !new.summary.isEmpty
+            ? "\nClick the office for a summary, or the name to open its Terminal tab" : "\nClick to open its Terminal tab")
+        if !new.items.isEmpty {
+            toolTip! += "\nIn this room: " + new.items.map { "\($0.item.name) (\($0.since.formatted(.dateTime.day().month())))" }.joined(separator: ", ")
+        }
+        if let tokens = new.tokens { toolTip! += "\nTokens of this project: " + tokens.explained }
+        setAccessibilityLabel(([new.project, new.detail, new.task] + new.tasks.map(\.text)).joined(separator: ", "))
+
+        // During the party everybody stays, and so does what they celebrate.
+        if dragged == nil, party == nil || new.state != .done {
+            crew.update(team: new.team, items: new.items.map(\.item), resting: new.state == .done ? min(4000, Int(Date().timeIntervalSince(new.since)) * 8) : nil, frame: frameNumber)
+            scene.lines = showsSummary ? new.summary.map { fitted(ScreenLine(text: $0, full: $0)) } : board(new.tasks)
+        }
+
+        if new.prompt == nil { answered = nil }
+        request.stringValue = new.prompt?.request ?? ""
+        request.isHidden = new.prompt == nil || new.prompt == answered
+        okButton.isHidden = request.isHidden
+        if new.question == nil { replied = nil }
+        show(new.question == replied ? nil : new.question)
+        resumeButton.isHidden = new.hint == nil
+        dismissButton.isHidden = new.resume == nil
+        if !opening { setHint(new.hint) }
+    }
+
+    func draw(frame: Int) {
+        frameNumber = frame
+        if let start = party, frame - start > Scene.partyLength {
+            party = nil
+            update(session)
+        }
+        think(frame)
+        let picture = Scene(state: session.state, look: stableHash(session.id), frame: frame, hour: Calendar.current.component(.hour, from: Date()), crew: crew,
+                            items: session.items.map(\.item), screen: scene.lines, doing: session.detail, party: party.map { frame - $0 },
+                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text)) })
+        // Many frames are the same as the one before, and showing one costs more than drawing it.
+        if picture.px != shown { scene.image = picture.image() }
+        shown = picture.px
+        scene.show(thought?.text, at: picture.bubble)
+    }
+
+    private func setHint(_ text: String?) {
+        hint.stringValue = text ?? ""
+        hint.superview?.isHidden = text == nil
+    }
+
+    /// Says something for a few seconds.
+    private func flash(_ text: String) {
+        opening = true
+        setHint(text)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self else { return }
+            opening = false
+            setHint(session.hint)
+        }
+    }
+
+    private func celebrate() {
+        NSSound(named: "Hero")?.play()
+        if frameNumber > 0 { party = frameNumber }
+    }
+
+    /// Every eleven seconds somebody thinks something for six, preferably somebody on their feet.
+    private func think(_ frame: Int) {
+        let t = frame + stableHash(session.id) % 90, slot = t / 90
+        guard frame > 0, party == nil, [.typing, .thinking, .done].contains(session.state), t % 90 < 48 else { return thought = nil }
+        guard thought?.slot != slot else { return }
+        let seed = stableHash("\(slot) \(session.id)")
+        let walking = crew.workers.filter { $0.now(frame, roams: true).step != nil }
+        let people = walking.isEmpty || seed % 3 == 0 ? [nil] + crew.workers.map(Optional.some) : walking.map(Optional.some)
+        let who = people[seed / 7 % people.count], rest = crew.lead(frame, look: stableHash(session.id))
+        let activity: String
+        if let step = who == nil ? rest.step : who!.now(frame, roams: true).step {
+            activity = (step.cup ?? step.fetches).map { "\($0)" } ?? (step.carries ? "box" : "walk")
+        } else if let who {
+            activity = who.task.kind == .inLine ? "line" : who.task.doing ?? session.detail
+        } else {
+            activity = session.state == .done ? "rest" : session.detail
+        }
+        thought = (slot, who?.seat, Thoughts.pick(activity, task: who?.task.text ?? session.tasks.first?.text ?? "", seed: seed / 3))
+    }
+
+    // MARK: The board
+
+    private func fitted(_ line: ScreenLine) -> ScreenLine {
+        var line = line
+        line.rows = min(3, SceneView.rows(line, marked: !crew.workers.isEmpty))
+        return line
+    }
+
+    private func board(_ jobs: [TeamTask]) -> [ScreenLine] {
+        let died = session.state == .cutoff || session.state == .stopped
+        return jobs.map { job in
+            let start = died ? "✕ " : crew.workers.isEmpty && jobs.count > 1 ? "• " : ""
+            return fitted(ScreenLine(text: start + [.asked: "", .inLine: "In line: ", .helper: "Helper: "][job.kind]! + shortened(job.text), full: job.text,
+                                     waits: job.kind == .inLine, died: died, time: job.since.map { age($0) } ?? "", seat: crew.workers.first { $0.task.text == job.text }?.seat))
+        }
+    }
+
+    private func sorted(_ tasks: [TeamTask], by order: [String]) -> [TeamTask] {
+        tasks.enumerated().sorted { (order.firstIndex(of: $0.element.text) ?? 99, $0.offset) < (order.firstIndex(of: $1.element.text) ?? 99, $1.offset) }.map(\.element)
+    }
+
+    /// The task on a line, if Claude can still be told something about it. The lines are the tasks in the same order.
+    private func job(_ line: Int) -> TeamTask? {
+        session.tty != nil && !session.isOver && session.tasks.indices.contains(line) && session.tasks[line].kind != .helper ? session.tasks[line] : nil
+    }
+
+    private func taskMenu(_ job: TeamTask) -> NSMenu {
+        let menu = NSMenu()
+        // Claude Code does not record which of several tasks is finished, so the user can say so. Claude is not told.
+        for (title, action, object) in [("Do this first", #selector(give), Order.first.message(job.text)), ("Change this task", #selector(change), job), ("It is done", #selector(finish), job),
+                                        ("Remove this task", #selector(give), Order.skip.message(job.text))] as [(String, Selector, Any)] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = object
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func give(_ item: NSMenuItem) { if let message = item.representedObject as? String { tell(message) } }
+    @objc private func change(_ item: NSMenuItem) {
+        guard let job = item.representedObject as? TeamTask else { return }
+        edit(job)
+        window?.makeKey()
+        startTyping()
+        // At the end, because adding something is the most likely change.
+        field.currentEditor()?.selectedRange = NSRange(location: (job.text as NSString).length, length: 0)
+    }
+
+    private func edit(_ job: TeamTask?) {
+        editing = job
+        field.stringValue = job?.text ?? ""
+        field.invalidateIntrinsicContentSize()
+        update(session)
+    }
+
+    /// Escape leaves the task as it was.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard command == #selector(cancelOperation), editing != nil else { return false }
+        edit(nil)
+        return true
+    }
+
+    @objc private func finish(_ item: NSMenuItem) {
+        guard let job = item.representedObject as? TeamTask else { return }
+        celebrate()
+        onFinish(session, job)
+    }
+
+    private func tell(_ message: String, failed: @escaping () -> Void = {}) {
+        guard let tab = session.tty else { return }
+        send(message, tty: tab) { [weak self] sent in
+            if !sent { failed() }
+            self?.flash(sent ? "Told Claude" : "Not sent: its prompt is in use. Click to look")
+        }
+    }
+
+    private func drag(to y: CGFloat) {
+        guard let dragged else { return }
+        let label = scene.labels[dragged.line]
+        label.frame.origin.y = y - dragged.offset
+        label.alphaValue = 0.75
+    }
+
+    private func drop() {
+        guard let line = dragged?.line else { return }
+        let middle = scene.labels[line].frame.midY, others = session.tasks.indices.filter { $0 != line }
+        let place = others.filter { scene.labels[$0].frame.midY < middle }.count
+        dragged = nil
+        var tasks = session.tasks
+        tasks.insert(tasks.remove(at: line), at: place)
+        let changed = place != line
+        if changed {
+            order = (tasks.map(\.text), Date() + 60)
+            tell(Order.sort(tasks.filter { $0.kind != .helper }.map(\.text))) { [weak self] in self?.order = nil }
+        }
+        scene.lines = []
+        update(session)
+    }
+
+    // MARK: Answering
+
+    private func show(_ question: Question?) {
+        let canType = session.tty != nil && session.prompt == nil && (question != nil || prompting || editing != nil)
+        if asked.stringValue != question?.text ?? "" || asked.isHidden != (question == nil) {
+            asked.stringValue = question?.text ?? ""
+            asked.isHidden = question == nil
+            choices.setViews((question?.choices ?? []).enumerated().flatMap { n, choice -> [NSView] in
+                let button = NSButton(title: choice.label, target: self, action: #selector(pick)), about = NSTextField(wrappingLabelWithString: choice.about)
+                button.tag = n + 1
+                button.lineBreakMode = .byTruncatingTail
+                button.widthAnchor.constraint(equalToConstant: windowWidth - 24).isActive = true
+                about.font = .systemFont(ofSize: 11)
+                about.textColor = .secondaryLabelColor
+                about.isSelectable = false
+                about.preferredMaxLayoutWidth = windowWidth - 24
+                return choice.about.isEmpty ? [button] : [button, about]
+            }, in: .top)
+            choices.isHidden = question?.choices.isEmpty ?? true
+        }
+        field.isHidden = !canType
+        field.placeholderString = question == nil ? "Give \(session.project) a task" : question!.choices.isEmpty ? "Type your answer" : "Or type your own answer"
+    }
+
+    @objc private func pick(_ button: NSButton) {
+        guard let question = session.question, let list = question.list, let tab = session.tty, replied != question else { return }
+        replied = question
+        update(session)
+        choose(button.tag, in: list, tty: tab) { [weak self] worked in if !worked { self?.failed() } }
+    }
+
+    private func failed() {
+        replied = nil
+        flash("Not sent: it changed in Terminal. Click to look")
+        update(session)
+    }
+
+    @objc private func submit() {
+        let text = field.stringValue, old = editing
+        guard !oneLine(text).isEmpty, let tab = session.tty, field.isEnabled else { return }
+        if let old, oneLine(text) == old.text { return edit(nil) }
+        field.isEnabled = false
+        let question = old != nil || session.question == replied ? nil : session.question
+        let done = { [weak self] (sent: Bool) in
+            guard let self else { return }
+            field.isEnabled = true
+            guard sent else {
+                flash("Not sent: its prompt is in use. Click to look")
+                return
+            }
+            if question != nil { replied = question }
+            edit(nil)
+            flash("Sent")
+        }
+        if let question { answer(text, to: question, tty: tab, done: done) } else { send(old.map { Order.change($0.text, to: oneLine(text)) } ?? oneLine(text), tty: tab, done: done) }
+    }
+
+    func startTyping() { window?.makeFirstResponder(field) }
+
+    @objc private func giveOK() {
+        guard let prompt = session.prompt, let tab = session.tty, prompt != answered else { return }
+        answered = prompt
+        update(session)
+        approve(prompt, tty: tab) { [weak self] worked in
+            if !worked { self?.flash("Not sent: the prompt changed. Click to look") }
+        }
+    }
+
+    // MARK: Opening
+
+    private func open(saying text: String? = nil) {
+        // A resumed session takes a few seconds to show up; a second click must not start it twice.
+        guard !opening else { return }
+        opening = true
+        var target = session
+        if let text { target.resume? += " " + shellQuote(text) }
+        if session.resume != nil { setHint("Opening in Terminal") }
+        openInTerminal(target) { [weak self] worked in
+            guard let self else { return }
+            if !worked { setHint("Could not find its Terminal tab") }
+            let wait: TimeInterval = worked && session.resume == nil ? 0 : worked ? 15 : 4
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self else { return }
+                opening = false
+                setHint(session.hint)
+            }
+        }
+    }
+
+    /// Picks up the same session where it was cut off.
+    @objc private func resume() { session.resume != nil ? open(saying: "continue") : tell("continue") }
+    @objc private func dismissRoom() { onDismiss(session) }
+
+    // The whole room is one click target, apart from the buttons and the text field.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit is NSButton || hit.isDescendant(of: field) ? hit : self
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { pressed = event }
+    override func mouseDragged(with event: NSEvent) {
+        let point = scene.convert(event.locationInWindow, from: nil)
+        if dragged != nil { return drag(to: point.y) }
+        // A few points of slack, so a shaky click still counts as a click.
+        guard let start = pressed, hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y) > 4 else { return }
+        let from = scene.convert(start.locationInWindow, from: nil)
+        pressed = nil
+        // A task goes up or down the list; anything else moves the window.
+        if session.tasks.count > 1, let line = scene.line(at: from), job(line) != nil {
+            dragged = (line, from.y - scene.labels[line].frame.minY)
+            drag(to: point.y)
+        } else {
+            window?.performDrag(with: start)
+        }
+    }
+    override func mouseUp(with event: NSEvent) {
+        if dragged != nil { return drop() }
+        guard pressed != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        pressed = nil
+        let point = scene.convert(event.locationInWindow, from: nil)
+        if let job = scene.line(at: point).flatMap(job) {
+            taskMenu(job).popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
+        } else if session.state == .done, !session.summary.isEmpty, scene.bounds.contains(point) {
+            showsSummary.toggle()
+            update(session)
+        } else {
+            open()
+        }
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func accessibilityPerformPress() -> Bool { open(); return true }
+}
+
+// MARK: - The window
+
+/// Where the window was put. At the top and bottom the rooms stand in a row, elsewhere they are stacked.
+enum Edge: String {
+    case top, bottom, left, right, free, freeRow
+    var isRow: Bool { self == .top || self == .bottom || self == .freeRow }
+
+    /// The screen edge the pointer is at, or the same layout left floating.
+    static func at(_ pointer: NSPoint, in screen: NSRect, was old: Edge) -> Edge {
+        let distances: [(Edge, CGFloat)] = [(.left, pointer.x - screen.minX), (.right, screen.maxX - pointer.x),
+                                            (.top, screen.maxY - pointer.y), (.bottom, pointer.y - screen.minY)]
+        let nearest = distances.min { $0.1 < $1.1 }!
+        return nearest.1 < 40 ? nearest.0 : old.isRow ? .freeRow : .free
+    }
+}
+
+/// Holds the rooms and draws an office wall in the gaps between them.
+final class FloorPlan: NSView {
+    static let thickness: CGFloat = 12
+    var walls: [NSRect] = [] { didSet { if walls != oldValue { needsDisplay = true } } }
+    override var isFlipped: Bool { true }
+
+    /// The limits of the plan, in a bar along the top.
+    static let barHeight: CGFloat = 34
+    var usage: Usage? { didSet { if usage != oldValue { needsDisplay = true } } }
+
+    private func drawUsage() {
+        let limits = [("Session", usage?.session), ("Week", usage?.week)], half = min(bounds.width / 2, windowWidth)
+        for (i, (name, limit)) in limits.enumerated() {
+            let x = CGFloat(i) * half + 12, width = half - 24
+            // "Dec 7 at 3:50am": for the session the time is enough.
+            let when = (limit?.resets ?? "").replacingOccurrences(of: i == 0 ? "^.* at " : "^$", with: "", options: .regularExpression)
+            let text = limit.map { "\(name) \($0.percent)%" + (when.isEmpty ? "" : ", resets \(when)") } ?? "\(name): not known yet"
+            (text as NSString).draw(at: NSPoint(x: x, y: 5), withAttributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.secondaryLabelColor])
+            NSColor(white: 0.5, alpha: 0.3).setFill()
+            NSRect(x: x, y: 21, width: width, height: 6).fill()
+            guard let limit else { continue }
+            (limit.percent >= 90 ? NSColor.systemRed : limit.percent >= 70 ? .systemOrange : .systemGreen).setFill()
+            NSRect(x: x, y: 21, width: (width * CGFloat(min(100, limit.percent)) / 200).rounded() * 2, height: 6).fill()
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawUsage()
+        for wall in walls {
+            let upright = wall.height > wall.width
+            // Outline, light edge, top of the wall, shadow: in the same 2 point pixels as the rooms.
+            for (from, size, white) in [(0, 12, 0.11), (2, 8, 0.62), (2, 2, 0.84), (8, 2, 0.42)] as [(CGFloat, CGFloat, CGFloat)] {
+                NSColor(srgbRed: white * 0.94, green: white * 0.97, blue: min(1, white * 1.1), alpha: 1).setFill()
+                (upright ? NSRect(x: wall.minX + from, y: wall.minY, width: size, height: wall.height)
+                    : NSRect(x: wall.minX, y: wall.minY + from, width: wall.width, height: size)).fill()
+            }
+        }
+    }
+}
+
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: windowWidth, height: 100),
+                        styleMask: [.titled, .closable, .miniaturizable, .resizable, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let rooms = NSStackView(), page = FloorPlan(), scroll = NSScrollView()
+    private let empty = NSTextField(wrappingLabelWithString: "Nobody is in. Run claude in Terminal and a desk appears here.")
+    private let scanner = Scanner(), queue = DispatchQueue(label: "scan", qos: .utility)
+    private let counter = TokenCounter(), total = NSTextField(labelWithString: "")
+    private var book: TokenBook?
+    private var frameNumber = 0
+    /// How much bigger or smaller than normal everything is drawn.
+    private var zoom = UserDefaults.standard.object(forKey: "zoom") as? CGFloat ?? 1 {
+        didSet {
+            scroll.magnification = zoom
+            if !demo { UserDefaults.standard.set(zoom, forKey: "zoom") }
+        }
+    }
+    /// The part of the office that fits in the window, at normal size.
+    private var shown = NSSize(width: windowWidth, height: 100)
+    private var edge = Edge(rawValue: UserDefaults.standard.string(forKey: "edge") ?? "") ?? .right
+    let demo: Bool
+
+    init(demo: Bool) { self.demo = demo }
+
+    private func dismissKey(_ s: Session) -> String { "\(s.id)@\(Int(s.since.timeIntervalSince1970))" }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        NSApp.mainMenu = App.editMenu()
+        panel.delegate = self
+
+        rooms.orientation = edge.isRow ? .horizontal : .vertical
+        rooms.alignment = edge.isRow ? .top : .leading
+        rooms.spacing = FloorPlan.thickness
+        rooms.translatesAutoresizingMaskIntoConstraints = false
+        page.addSubview(rooms)
+        NSLayoutConstraint.activate([rooms.topAnchor.constraint(equalTo: page.topAnchor, constant: FloorPlan.barHeight), rooms.leadingAnchor.constraint(equalTo: page.leadingAnchor)])
+        empty.alignment = .center
+        empty.preferredMaxLayoutWidth = windowWidth - 60
+        empty.heightAnchor.constraint(equalToConstant: 80).isActive = true
+        empty.widthAnchor.constraint(equalToConstant: windowWidth).isActive = true
+        scroll.documentView = page
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.magnification = zoom
+        scroll.wantsLayer = true
+        panel.contentView = scroll
+        total.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        total.textColor = .secondaryLabelColor
+        let corner = NSTitlebarAccessoryViewController()
+        let write = NSButton(image: NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "Give a task")!, target: self, action: #selector(togglePrompts))
+        write.isBordered = false
+        write.toolTip = "Give a task to a running session"
+        corner.view = NSStackView(views: [total, write])
+        (corner.view as! NSStackView).edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 8)
+        corner.layoutAttribute = .right
+        panel.addTitlebarAccessoryViewController(corner)
+
+        show(demo ? App.demoSessions() : scanner.scan())
+        if demo { page.usage = Usage("Current session: 38% used · resets Jan 7 at 3:50am\nCurrent week (all models): 72% used · resets Jan 9 at 7pm") }
+        if let screen = NSScreen.main?.visibleFrame {
+            panel.setFrameTopLeftPoint(NSPoint(x: screen.maxX - panel.frame.width, y: screen.maxY))
+        }
+        // Puts it back where it was last time, if there was one.
+        if !demo { panel.setFrameAutosaveName("office") }
+        fit()
+        if let flag = arguments.firstIndex(of: "--snapshot"), arguments.count > flag + 1 {
+            snapshot(to: arguments[flag + 1])
+            NSApp.terminate(nil)
+        }
+        panel.orderFrontRegardless()
+
+        Timer.scheduledTimer(withTimeInterval: 0.125, repeats: true) { [weak self] _ in self?.animate() }
+        guard !demo else { return }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
+        refreshUsage()
+        Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refreshUsage() }
+    }
+
+    /// `--snapshot file.png` saves what the window shows and quits, for checking the art without screen recording rights.
+    func snapshot(to path: String) {
+        page.wantsLayer = true
+        panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+            page.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        }
+        guard let bitmap = page.bitmapImageRepForCachingDisplay(in: page.bounds) else { return }
+        page.cacheDisplay(in: page.bounds, to: bitmap)
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
+    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+
+    /// A click on the Dock icon brings it back after the yellow button.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        panel.deminiaturize(nil)
+        panel.orderFrontRegardless()
+        return false
+    }
+
+    // MARK: Placing
+
+    func windowDidMove(_ notification: Notification) {
+        // Only when the user drags it, not when fit() or a changed display moves it.
+        guard NSEvent.pressedMouseButtons & 1 == 1, !panel.inLiveResize else { return }
+        NSObject.cancelPreviousPerformRequests(withTarget: self)
+        perform(#selector(dropped), with: nil, afterDelay: 0.1, inModes: [.common])
+    }
+
+    /// Dragging an edge or corner scales the office. The window keeps its proportions, so the width says it all.
+    func windowDidResize(_ notification: Notification) {
+        if panel.inLiveResize { zoom = scroll.frame.width / shown.width }
+    }
+    func windowDidEndLiveResize(_ notification: Notification) { DispatchQueue.main.async { self.fit() } }
+
+    /// The green button: from normal to double size, or as big as the screen allows, and back.
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        if zoom == 1, let screen = panel.screen?.visibleFrame {
+            let room = panel.contentRect(forFrameRect: screen).size
+            zoom = max(0.5, min(2, room.width / page.frame.width, room.height / page.frame.height))
+        } else {
+            zoom = 1
+        }
+        fit()
+        return false
+    }
+
+    @objc private func dropped() {
+        guard NSEvent.pressedMouseButtons & 1 == 0 else {
+            return perform(#selector(dropped), with: nil, afterDelay: 0.1, inModes: [.common])
+        }
+        let pointer = NSEvent.mouseLocation
+        guard let screen = (NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? panel.screen)?.visibleFrame else { return }
+        place(Edge.at(pointer, in: screen, was: edge), near: pointer, in: screen)
+    }
+
+    func place(_ new: Edge, near pointer: NSPoint, in screen: NSRect) {
+        let turned = new.isRow != edge.isRow
+        edge = new
+        if !demo { UserDefaults.standard.set(new.rawValue, forKey: "edge") }
+        rooms.orientation = new.isRow ? .horizontal : .vertical
+        rooms.alignment = new.isRow ? .top : .leading
+        var frame = NSRect(origin: panel.frame.origin, size: wantedSize(in: screen))
+        frame.origin.y = panel.frame.maxY - frame.height
+        // After turning, the window would no longer be under the pointer.
+        if turned { frame.origin = NSPoint(x: pointer.x - frame.width / 2, y: pointer.y - frame.height / 2) }
+        switch new {
+        case .top: frame.origin.y = screen.maxY - frame.height
+        case .bottom: frame.origin.y = screen.minY
+        case .left: frame.origin.x = screen.minX
+        case .right: frame.origin.x = screen.maxX - frame.width
+        case .free, .freeRow: break
+        }
+        panel.setFrame(App.inside(screen, frame), display: true)
+    }
+
+    private static func inside(_ screen: NSRect, _ frame: NSRect) -> NSRect {
+        var frame = frame
+        frame.origin.x = max(screen.minX, min(frame.minX, screen.maxX - frame.width))
+        frame.origin.y = max(screen.minY, min(frame.minY, screen.maxY - frame.height))
+        return frame
+    }
+
+    private func wantedSize(in screen: NSRect) -> NSSize {
+        // macOS changes this by itself when a mouse is connected, and wide bars would cover part of the rooms.
+        scroll.scrollerStyle = .overlay
+        page.layoutSubtreeIfNeeded()
+        let office = rooms.fittingSize, size = NSSize(width: office.width, height: office.height + FloorPlan.barHeight)
+        page.setFrameSize(size)
+        page.layoutSubtreeIfNeeded()
+        page.walls = rooms.arrangedSubviews.dropLast().map { room in
+            let frame = room.convert(room.bounds, to: page), thick = FloorPlan.thickness
+            return edge.isRow ? NSRect(x: frame.maxX, y: FloorPlan.barHeight, width: thick, height: office.height) : NSRect(x: 0, y: frame.maxY, width: size.width, height: thick)
+        }
+        let outer = panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: (size.width * zoom).rounded(), height: (size.height * zoom).rounded())).size
+        let fitting = NSSize(width: min(outer.width, screen.width), height: min(outer.height, screen.height))
+        let content = panel.contentRect(forFrameRect: NSRect(origin: .zero, size: fitting)).size
+        shown = NSSize(width: content.width / zoom, height: content.height / zoom)
+        panel.contentAspectRatio = content
+        panel.contentMinSize = NSSize(width: shown.width * 0.5, height: shown.height * 0.5)
+        panel.contentMaxSize = NSSize(width: shown.width * 3, height: shown.height * 3)
+        return fitting
+    }
+
+    // MARK: Content
+
+    private func refresh() {
+        queue.async { [weak self] in
+            guard let found = self?.scanner.scan() else { return }
+            DispatchQueue.main.async { self?.show(found) }
+            guard let book = self?.counter.count() else { return }
+            DispatchQueue.main.async { self?.show(book) }
+        }
+    }
+
+    private func show(_ new: TokenBook) {
+        book = new
+        total.stringValue = "Total \(new.total.short) tokens"
+        // The title bar does not follow the size of the text by itself.
+        if let corner = total.superview { corner.setFrameSize(NSSize(width: corner.fittingSize.width, height: corner.frame.height)) }
+        total.toolTip = "Tokens of all projects: \(new.total.explained)\n" + new.list.joined(separator: "\n")
+    }
+
+    private func animate() {
+        guard panel.occlusionState.contains(.visible), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        frameNumber += 1
+        drawRooms()
+    }
+
+    private func drawRooms() { for case let room as RoomView in rooms.arrangedSubviews { room.draw(frame: frameNumber) } }
+
+    func show(_ all: [Session]) {
+        let dismissed = Set(UserDefaults.standard.stringArray(forKey: "dismissed") ?? [])
+        // Once a session is done its list starts over, so the same task can be asked again.
+        let over = all.filter { $0.state == .done }.map(\.id)
+        if finished.contains(where: { key in over.contains(where: key.hasPrefix) }) { finished.removeAll { key in over.contains(where: key.hasPrefix) } }
+        let sessions = all.filter { $0.resume == nil || !dismissed.contains(dismissKey($0)) }.map { session in
+            var session = session
+            session.tokens = book?.projects[session.folder] ?? session.tokens
+            session.tasks = session.tasks.filter { !finished.contains(finishKey($0, session)) }
+            return session
+        }
+        panel.title = summary(sessions)
+
+        let old = Dictionary(uniqueKeysWithValues: rooms.arrangedSubviews.compactMap { $0 as? RoomView }.map { ($0.session.id, $0) })
+        let views: [NSView] = sessions.map { session in
+            if let room = old[session.id] { room.update(session); return room }
+            let room = RoomView(session)
+            room.prompting = prompting
+            room.onDismiss = { [weak self] in self?.dismiss($0) }
+            room.onFinish = { [weak self] in self?.finish($1, of: $0) }
+            return room
+        }
+        let wanted = views.isEmpty ? [empty] : views
+        if wanted != rooms.arrangedSubviews { rooms.setViews(wanted, in: .top) }
+        drawRooms()
+        fit()
+    }
+
+    /// Tasks the user took off the board.
+    private var finished = UserDefaults.standard.stringArray(forKey: "finished") ?? [] {
+        didSet { UserDefaults.standard.set(finished, forKey: "finished") }
+    }
+    private func finishKey(_ task: TeamTask, _ session: Session) -> String { session.id + "@" + task.text }
+    private func finish(_ task: TeamTask, of session: Session) {
+        finished = Array((finished + [finishKey(task, session)]).suffix(100))
+        demo ? show(App.demoSessions()) : refresh()
+    }
+
+    private var prompting = false
+    @objc private func togglePrompts() {
+        prompting.toggle()
+        let all = rooms.arrangedSubviews.compactMap { $0 as? RoomView }
+        all.forEach { $0.prompting = prompting }
+        fit()
+        guard prompting, let first = all.first(where: { $0.session.tty != nil }) else { return }
+        panel.makeKey()
+        first.startTyping()
+    }
+
+    private func refreshUsage() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let usage = Usage.ask() else { return }
+            DispatchQueue.main.async { self?.page.usage = usage }
+        }
+    }
+
+    /// There is no menu bar to see, but without this menu copy and paste do not work in the text fields.
+    static func editMenu() -> NSMenu {
+        let main = NSMenu(), item = NSMenuItem(), edit = NSMenu(title: "Edit")
+        for (title, action, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+            edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
+        }
+        item.submenu = edit
+        main.addItem(item)
+        return main
+    }
+
+    private func dismiss(_ session: Session) {
+        // Only the last 100: closed sessions leave by themselves after a day.
+        let kept = (UserDefaults.standard.stringArray(forKey: "dismissed") ?? []) + [dismissKey(session)]
+        UserDefaults.standard.set(Array(kept.suffix(100)), forKey: "dismissed")
+        demo ? show(App.demoSessions()) : refresh()
+    }
+
+    /// Follows the content, growing away from the edge the window sits on.
+    private func fit() {
+        guard !panel.inLiveResize, !panel.isMiniaturized, NSEvent.pressedMouseButtons == 0, let screen = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let size = wantedSize(in: screen)
+        guard size != panel.frame.size else { return }
+        let frame = NSRect(x: edge == .right ? panel.frame.maxX - size.width : panel.frame.minX,
+                           y: edge == .bottom ? panel.frame.minY : panel.frame.maxY - size.height, width: size.width, height: size.height)
+        panel.setFrame(App.inside(screen, frame), display: true)
+    }
+
+    static func demoSessions() -> [Session] {
+        let examples: [(State, String, String, String)] = [
+            (.typing, "Writing code", "recipe-app", "Weekly menu planner"),
+            (.thinking, "Thinking", "notes", "Sort notes by topic"),
+            (.waiting, "Needs your OK: Bash", "portfolio", "Compress the hero video"),
+            (.stuck, "Stuck? Nothing is moving", "garden-shop", "Contact form"),
+            (.cutoff, "Cut off, no connection", "boat-rental", "Booking page"),
+            (.stopped, "Terminal closed mid-task", "price-calculator", "Show three price options next to each other"),
+            (.failed, "Usage limit, resets 10:10pm", "museum-guide", "Gallery layout"),
+            (.done, "Done", "pixel-theater", "Pixel office window"),
+            (.waiting, "Has a question", "travel-blog", "Front page"),
+        ]
+        return examples.enumerated().map { i, e in
+            let tasks = e.0 == .done ? [] : e.0 != .typing && e.0 != .cutoff ? [TeamTask(text: e.3, kind: .asked, since: Date(timeIntervalSinceNow: -900))] : [
+                TeamTask(text: "Add a shopping list for each day of the week to the menu, and make it possible to tick off what is already in the kitchen so nobody buys milk twice", kind: .asked, since: Date(timeIntervalSinceNow: -2500)),
+                TeamTask(text: "Make the shopping list printable", kind: .asked),
+                TeamTask(text: "Compare three map libraries", kind: .helper, doing: "Searching the web"),
+                TeamTask(text: "Change the login button", kind: .inLine),
+            ]
+            return Session(id: "demo-\(i * 37)", project: e.2, task: e.3, state: e.0, detail: e.1, since: Date(timeIntervalSinceNow: Double(-i * 190)),
+                    resume: e.0 == .stopped ? "echo This is only a demo" : nil,
+                    hint: e.0 == .cutoff ? continueHint : e.0 == .stopped ? resumeHint : nil, tasks: tasks, isOver: e.0 == .done, steps: 14 + i * 9,
+                    summary: e.0 == .done ? ["The office window is finished and tested.", "Changed: Scene.swift, main.swift"] : [],
+                    items: Item.allCases.prefix(i + 2).map { Keepsake(item: $0, since: Date()) },
+                    tokens: Tokens(written: 41_000 * (i + 1), read: 380_000 * (8 - i), reread: 0),
+                    prompt: e.1.hasPrefix("Needs") ? Prompt(request: "Bash command\nCompress the hero video\nffmpeg -i hero.mov -crf 26 hero.mp4\nDo you want to proceed?", screen: "") : nil,
+                    question: e.1 != "Has a question" ? nil : Question(text: "Which photo goes on the front page?", choices: [
+                        .init(label: "The couple on the beach", about: "Warm light, works on phones."), .init(label: "The drone shot", about: "Wide, best on a big screen.")], list: nil))
+        }
+    }
+}
+
+// MARK: - Start
+
+let arguments = CommandLine.arguments
+if arguments.contains("--test") {
+    selfTest()
+} else if arguments.contains("--list") {
+    for s in Scanner().scan() {
+        print("\(s.state.rawValue)\t\(s.project)\t\(s.detail)\t\(age(s.since))\t\(s.task)\(s.resume.map { "\n\t" + $0 } ?? "")")
+        if let p = s.prompt { print("\tasks: \(p.request)") }
+        for t in s.tasks { print("\t- \(t.kind): \(t.text.prefix(100))") }
+    }
+    let book = TokenCounter().count()
+    print((book.list + ["Total: \(book.total.short) tokens (\(book.total.explained))"]).joined(separator: "\n"))
+} else {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let delegate = App(demo: arguments.contains("--demo"))
+    app.delegate = delegate
+    app.run()
+}
