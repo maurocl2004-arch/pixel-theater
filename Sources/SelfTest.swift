@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Run with `./start --test`. The entries below copy the shape of real transcript lines.
 func selfTest() {
@@ -142,6 +142,21 @@ func selfTest() {
     let said = (Talk.team + Talk.themed.values.flatMap { $0 }).flatMap { [$0.0, $0.1] } + Talk.hello + ([.typing, .thinking, .waiting, .stuck, .done] as [State]).flatMap { Talk.reply($0)! }
     check(said.allSatisfy { Talk.fill($0, "Noor", "Finn").count <= 36 } && Talk.names.allSatisfy { $0.count <= 4 && $0.uppercased().allSatisfy { Art.letters[$0] != nil } }, "names and talk fit")
     check(Set(crew.workers.map(\.name)).count == crew.workers.count, "nobody in a room has the same name")
+    var newcomers = Crew()
+    newcomers.update(team: [], items: [], frame: 1)
+    newcomers.update(team: [TeamTask(text: "one", kind: .asked)], items: [], frame: 2)
+    let there = 2 + Hall.climb + Hall.swing
+    check(newcomers.entering(3, look: 0).count == 1 && newcomers.workers[0].now(there, roams: true).step?.at == Floor.door && newcomers.entering(there + Hall.swing, look: 0).isEmpty, "every task has somebody who comes up the stairs")
+    let houses = [33, 70, 150].map { Hall(wall: 64, height: 126, below: $0, hasLift: false, hasRightDoor: true, number: 0) }
+    check(houses.allSatisfy { hall in (1..<Hall.climb).allSatisfy { t in
+        let a = Hall.walk(hall.toOffice, t - 1)!.at, b = Hall.walk(hall.toOffice, t)!.at
+        return max(abs(a.x - b.x), abs(a.y - b.y)) <= 4
+    } }, "nobody jumps on the stairs")
+    let rides = (1..<Lift.trip * 12).map { Lift(stops: 4).now($0) }
+    check(rides.allSatisfy { $0.open <= 0 || ($0.part == 1 && $0.floor == $0.to) }, "the lift only opens where it stands")
+    check(zip(rides, rides.dropFirst()).allSatisfy { $0.part < 1 || $1.part == 1 || $0.to == $1.from }, "the lift leaves from where it stopped")
+    let floors = (0..<3).map { FloorPlan.Office(frame: NSRect(x: 500 * $0, y: 0, width: 396, height: 300), picture: NSRect(x: 500 * $0, y: 0, width: 396, height: 200), wall: 60 + $0, height: 93) }
+    check(FloorPlan.halls(floors, isRow: true, street: 150).map(\.hasRightDoor) == [true, true, false] && FloorPlan.halls(floors, isRow: false, street: 150).map(\.floor) == [3, 2, 1], "corridors between offices, a hallway on every floor")
     let phrases = ["Bash", "Edit", "Read", "Grep", "WebSearch", "Agent"].map(toolPhrase)
     check(phrases.allSatisfy { Thoughts.doing[$0] != nil && Art.tools[$0] != nil }, "every kind of work has an icon and thoughts")
     check((Thoughts.doing.values.flatMap { $0 } + Thoughts.about.flatMap(\.thoughts)).allSatisfy { $0.count <= 36 }, "every thought fits in the bubble")

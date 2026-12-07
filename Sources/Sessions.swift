@@ -37,8 +37,8 @@ struct Session {
     /// The name of the folder its transcript is in, and what the whole project used so far.
     var folder = ""
     var tokens: Tokens?
-    /// More than one thing going on needs more than one person.
-    var team: [TeamTask] { isOver || tasks.count < 2 ? [] : tasks }
+    /// Somebody for every task.
+    var team: [TeamTask] { isOver ? [] : tasks }
     /// The permission prompt on its screen, when it can be answered from here.
     var prompt: Prompt?
     var question: Question?

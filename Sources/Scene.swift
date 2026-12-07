@@ -23,7 +23,7 @@ enum Daylight {
     init(hour: Int) { self = (6..<9).contains(hour) ? .morning : (9..<17).contains(hour) ? .day : (17..<20).contains(hour) ? .evening : .night }
 }
 
-/// One office you look into from the front, 180 pixels wide between its side walls. A team makes it deeper, a longer list on the screen makes the wall higher.
+/// One office you look into from the front, 180 pixels wide between its side walls. They are all the same size.
 struct Scene {
     static let width = 180, scale = 2
     /// How deep the side walls and the ceiling look.
@@ -32,8 +32,15 @@ struct Scene {
     static let screenLeft = 8, screenTop = 6, screenRight = 173, row = 7
     /// The wall below the board, where everything else hangs.
     static let strip = 24
+    /// How many lines every board has room for; more when one of them needs it.
+    static let boardRows = 4
 
     let wall: Int, height: Int
+    /// Corridors are narrower than offices, and may have something below the floor.
+    let width: Int, below: Int
+    private var columns: Int { width + 2 * Scene.side }
+    private var rows: Int { Scene.ceiling + height + below }
+    var size: (columns: Int, rows: Int) { (columns, rows) }
     /// Where the thought bubble is, for the text in it.
     private(set) var bubble: (x: Int, y: Int, width: Int)?
     private(set) var px: [UInt32]
@@ -57,8 +64,8 @@ struct Scene {
     // MARK: Drawing
 
     mutating func dot(_ x: Int, _ y: Int, _ c: UInt32) {
-        let x = x + Scene.side, y = y + Scene.ceiling
-        if (0..<Scene.fullWidth).contains(x), (0..<height + Scene.ceiling).contains(y) { px[y * Scene.fullWidth + x] = c }
+        let x = x + Scene.side, y = y + Scene.ceiling, columns = width + 2 * Scene.side
+        if x >= 0, x < columns, y >= 0, y < rows { px[y * columns + x] = c }
     }
 
     mutating func rect(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ c: UInt32) {
@@ -100,10 +107,22 @@ struct Scene {
     /// Darker where something stands or hangs.
     mutating func shadow(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
         for j in y..<y + h where (0..<height).contains(j) {
-            for i in max(-Scene.side, x)..<min(Scene.width + Scene.side, x + w) {
-                let at = (j + Scene.ceiling) * Scene.fullWidth + i + Scene.side
+            for i in max(-Scene.side, x)..<max(max(-Scene.side, x), min(width + Scene.side, x + w)) {
+                let at = (j + Scene.ceiling) * columns + i + Scene.side
                 px[at] = Scene.shade(px[at], 0.8)
             }
+        }
+    }
+
+    /// Keeps only what is drawn between these columns, and from this row on.
+    mutating func only(_ xs: Range<Int>, from top: Int = -Scene.ceiling, _ draw: (inout Scene) -> Void) {
+        let old = px, left = xs.lowerBound + Scene.side, right = xs.upperBound + Scene.side
+        draw(&self)
+        for row in 0..<rows {
+            let start = row * columns
+            if row < top + Scene.ceiling { px.replaceSubrange(start..<start + columns, with: old[start..<start + columns]); continue }
+            px.replaceSubrange(start..<start + left, with: old[start..<start + left])
+            px.replaceSubrange(start + right..<start + columns, with: old[start + right..<start + columns])
         }
     }
 
@@ -111,11 +130,11 @@ struct Scene {
 
     /// For the screen. The graphics chip takes this as it is, while macOS converts the colours of an image for every frame.
     func surface() -> IOSurface? {
-        let size = Scene.fullWidth * 4
-        guard let surface = IOSurface(properties: [.width: Scene.fullWidth, .height: height + Scene.ceiling, .bytesPerElement: 4, .pixelFormat: 0x42475241 as UInt32]) else { return nil }
+        let size = columns * 4
+        guard let surface = IOSurface(properties: [.width: columns, .height: rows, .bytesPerElement: 4, .pixelFormat: 0x42475241 as UInt32]) else { return nil }
         surface.lock(options: [], seed: nil)
         px.map { $0 | 0xFF000000 }.withUnsafeBytes { from in
-            for y in 0..<height + Scene.ceiling { memcpy(surface.baseAddress + y * surface.bytesPerRow, from.baseAddress! + y * size, size) }
+            for y in 0..<rows { memcpy(surface.baseAddress + y * surface.bytesPerRow, from.baseAddress! + y * size, size) }
         }
         surface.unlock(options: [], seed: nil)
         return surface
@@ -123,7 +142,7 @@ struct Scene {
 
     func image() -> CGImage {
         let bytes = px.withUnsafeBytes { Data($0) }
-        return CGImage(width: Scene.fullWidth, height: height + Scene.ceiling, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: Scene.fullWidth * 4,
+        return CGImage(width: columns, height: rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: columns * 4,
                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                        provider: CGDataProvider(data: bytes as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
@@ -132,82 +151,88 @@ struct Scene {
     // MARK: The whole picture
 
     /// `frame` runs at eight per second; 0 means a still picture.
+    /// An empty canvas.
+    init(width: Int, wall: Int, height: Int, below: Int = 0) {
+        (self.width, self.wall, self.height, self.below) = (width, wall, height, below)
+        px = [UInt32](repeating: 0xB47B4B, count: (width + 2 * Scene.side) * (Scene.ceiling + height + below))
+    }
+
     /// `doing` is what the lead uses, `party` the frames since something got done, `thought` whose thought it is (a seat, or nil
     /// for the lead) and how wide its text. `decor` is the style of the office.
     init(state: State, look: Int, frame: Int, hour: Int, crew: Crew, items: [Item], screen: [ScreenLine],
-         doing: String? = nil, party: Int? = nil, thought: (seat: Int?, width: Int, aloud: Bool)? = nil, decor: Decor = Decor(0), name: String = "") {
-        let team = !crew.workers.isEmpty, tick = frame / 2, blink = tick % 4 < 2
-        wall = max(2, screen.reduce(0) { $0 + $1.rows }) * Scene.row + 12 + Scene.strip
+         doing: String? = nil, party: Int? = nil, thought: (seat: Int?, width: Int, aloud: Bool)? = nil, decor: Decor = Decor(0), name: String = "",
+         rows: Int = Scene.boardRows, doors: (left: Int?, right: Int) = (nil, 0), guest: Person? = nil) {
+        let tick = frame / 2, blink = tick % 4 < 2
         let taped = state == .cutoff || state == .stopped
-        height = wall + (team ? Floor.depth : 30) + (taped ? 6 : 0)
-        px = [UInt32](repeating: 0xB47B4B, count: Scene.fullWidth * (height + Scene.ceiling))
+        let high = max(rows, screen.reduce(0) { $0 + $1.rows }) * Scene.row + 12 + Scene.strip
+        self.init(width: Scene.width, wall: high, height: high + Floor.depth)
         let roams = ![.cutoff, .stopped, .failed].contains(state)
         let busy = state == .typing || state == .thinking, daylight = Daylight(hour: hour)
         let jump = party == nil ? 0 : [0, 2, 3, 2][frame / 2 % 4]
 
         // The empty office stays the same, so it is only drawn once.
-        let key = [wall, height, decor.hashValue, team ? 1 : 0, Int(Scene.wall(state)), daylight.hashValue]
+        let key = [wall, height, decor.hashValue, Int(Scene.wall(state)), daylight.hashValue]
         if let empty = Scene.rooms[key] { px = empty } else {
-            room(state, daylight, decor, team: team)
+            room(state, daylight, decor)
             if Scene.rooms.count > 60 { Scene.rooms = [:] }
             Scene.rooms[key] = px
         }
         let visible = items.filter { crew.isDown($0, frame) }
-        for item in visible { draw(item, decor, team: team, tick: tick) }
+        for item in visible { draw(item, decor, tick: tick) }
         board(state, screen, decor.theme)
         corner(decor.theme, tick)
         drinks()
 
         // From the wall towards the viewer, so whoever is in front covers what is behind.
         let places = crew.workers.map { $0.now(frame, roams: roams) }, walkers = zip(crew.workers, places.map(\.step)).map { ($0, $1) }
+        let rest = crew.lead(frame, look: look)
+        if let step = rest.step, step.at.y < 26 { walker(look, shirt: look / 60, step, frame) }
+        if let guest { walker(guest.look, shirt: guest.shirt, guest.step, frame) }
         for case let (worker, step?) in walkers where step.at.y < 26 { walker(worker.look, shirt: worker.seat, step, frame) }
         for (worker, step) in walkers where step == nil && !worker.sits {
             walker(worker.look, shirt: worker.seat, Step(at: Floor.standing(worker.seat), dy: 1), 0)
             block(Floor.standing(worker.seat).x + 8, wall + 10, 2, 2, Scene.white)
         }
         let seated = walkers.filter { $0.0.sits && $0.1 == nil }.map(\.0)
-        if team {
-            for worker in seated where worker.seat % 2 == 0 { person(Art.front, Art.torso, worker.look, shirt: worker.seat, Floor.seat(worker.seat).x, wall + 11 - jump) }
-            table(34, 25, 132, 13)
-            tableThings()
-            for worker in crew.workers where worker.sits { laptop(worker.seat, on: busy, typing: seated.contains { $0.seat == worker.seat }, frame) }
-            for (worker, place) in zip(crew.workers, places) { if let drink = place.cup { cup(drink, Floor.seat(worker.seat).x + 12, wall + (worker.seat % 2 == 0 ? 24 : 30), tick) } }
-        } else {
-            table(38, -3, 34, 11)
-            deskThings()
-            block(54, wall - 5, 5, 1, 0x9AA1AE)
-            block(56, wall - 16, 2, 11, 0xC7CCD6)
-            if busy { rect(55, wall - 15, 1, 9, 0x8CE0B8) }
-        }
-        if visible.contains(.lamp) { lamp(team ? 37 : 64, team ? wall + 17 : wall - 12) }
+        for worker in seated where worker.seat % 2 == 0 { person(Art.front, Art.torso, worker.look, shirt: worker.seat, Floor.seat(worker.seat).x, wall + 11 - jump) }
+        table(34, 25, 132, 13)
+        tableThings()
+        for worker in crew.workers where worker.sits { laptop(worker.seat, on: busy, typing: seated.contains { $0.seat == worker.seat }, frame) }
+        for (worker, place) in zip(crew.workers, places) { if let drink = place.cup { cup(drink, Floor.seat(worker.seat).x + 12, wall + (worker.seat % 2 == 0 ? 24 : 30), tick) } }
+        if visible.contains(.lamp) { lamp(37, wall + 17) }
 
-        let x = team ? 18 : 22, y = team ? wall + 16 : wall - 12
-        let rest = crew.lead(frame, look: look)
-        if !team { armchair(decor, rest.inArmchair ? look : nil, rest.cup, frame) }
-        lead(state, look, x, y, frame: frame, team: team, rest: rest, party: party, jump: jump)
-        if let step = rest.step { walker(look, shirt: look / 60, step, frame) }
+        let x = 18, y = wall + 16
+        armchair(decor, rest.inArmchair ? look : nil, rest.cup, frame)
+        lead(state, look, x, y, frame: frame, rest: rest, party: party, jump: jump)
+        if let step = rest.step, step.at.y >= 26 { walker(look, shirt: look / 60, step, frame) }
         for worker in crew.workers where worker.sits && worker.seat % 2 == 1 {
             chairBack(Floor.seat(worker.seat).x, person: seated.first { $0.seat == worker.seat }, jump: jump)
         }
         for case let (worker, step?) in walkers where step.at.y >= 26 { walker(worker.look, shirt: worker.seat, step, frame) }
-        if frame > 0, let step = crew.courier?.step(frame, y: team ? Floor.aisle : 28) { walker(look / 3 + 11, shirt: 4, step, frame) }
+        if frame > 0, let step = crew.courier?.step(frame, y: Floor.aisle) { walker(look / 3 + 11, shirt: 4, step, frame) }
 
-        if busy || state == .done { light(daylight, team: team) }
+        if busy || state == .done { light(daylight) }
         for (worker, step) in walkers {
             let seat = Floor.seat(worker.seat)
             if let step { tag(worker.name, step.at.x, wall + step.at.y - 31) } else if !worker.sits { tag(worker.name, Floor.standing(worker.seat).x, wall + Floor.aisle - 31) } else {
                 tag(worker.name, seat.x, worker.seat % 2 == 0 ? wall : wall + 55)
             }
         }
-        if let step = rest.step { tag(name, step.at.x, wall + step.at.y - 31) } else if rest.inArmchair { tag(name, 77, wall + 20) } else if state != .failed {
-            tag(name, x - 1, y + (team ? 25 : 24))
+        if let step = rest.step { tag(name, step.at.x, wall + step.at.y - 31) } else if rest.inArmchair { tag(name, Floor.armchair.x, wall + 55) } else if state != .failed {
+            tag(name, x - 1, y + 25)
         }
-        shell(state, daylight)
+        shell(Scene.wall(state), lit: daylight == .night && (busy || state == .done) ? 0.75 : 1, lamps: [(24, 28), (76, 28), (128, 28)], doors: doors, beyond: (0xE9DFC8, 0xE9DFC8))
+        // Whoever is in a doorway is seen through it.
+        if doors.right > 0 {
+            for case let (worker, step?) in walkers where step.at.x > Scene.width - 12 { only(Scene.width..<Scene.width + 6) { $0.walker(worker.look, shirt: worker.seat, step, frame) } }
+            if let step = crew.courier?.step(frame, y: Floor.aisle), step.at.x > Scene.width - 12 { only(Scene.width..<Scene.width + 6) { $0.walker(look / 3 + 11, shirt: 4, step, frame) } }
+        }
+        if let guest, guest.step.at.x < 0 { only(-6..<0) { $0.walker(guest.look, shirt: guest.shirt, guest.step, frame) } }
         if taped {
             dim(state == .cutoff ? 0.6 : 0.8)
             for j in height - 6..<height { for i in -Scene.side..<Scene.width + Scene.side { dot(i, j, (i + j + tick / 2 + 28) % 14 < 7 ? 0xFF8A1F : 0x1B1D22) } }
         }
-        if state == .cutoff { pulledPlug(team ? 150 : 98, wall + (team ? 43 : 13), spark: blink) }
+        if state == .cutoff { pulledPlug(150, wall + 43, spark: blink) }
         for (worker, step) in walkers where worker.sits && step == nil && busy {
             if let doing = worker.task.doing { icon(doing, Floor.seat(worker.seat).x, wall + (worker.seat % 2 == 0 ? -13 : 20)) }
         }
@@ -221,7 +246,7 @@ struct Scene {
                 if let (worker, step) = walkers.first(where: { $0.0.seat == seat }) {
                     head = step.map { Spot(x: $0.at.x, y: $0.at.y - 21) } ?? (worker.sits ? Spot(x: Floor.seat(seat).x, y: seat % 2 == 0 ? 11 : 36) : Spot(x: Floor.standing(seat).x, y: Floor.aisle - 21))
                 }
-            } else if let step = rest.step { head = Spot(x: step.at.x, y: step.at.y - 21) } else { head = rest.inArmchair ? Spot(x: 77, y: -5) : Spot(x: x, y: y - wall) }
+            } else if let step = rest.step { head = Spot(x: step.at.x, y: step.at.y - 21) } else { head = rest.inArmchair ? Spot(x: Floor.armchair.x, y: 31) : Spot(x: x, y: y - wall) }
             if let head { think(head, thought.width, besideSign: thought.seat == nil && state != .done, aloud: thought.aloud) }
         }
         if let party { confetti(party) }
@@ -272,7 +297,7 @@ struct Scene {
     }
 
     /// The colour of the light. At night only the desk lamps are on.
-    private mutating func light(_ daylight: Daylight, team: Bool) {
+    private mutating func light(_ daylight: Daylight) {
         let (r, g, b): (Double, Double, Double)
         switch daylight {
         case .morning: (r, g, b) = (1, 0.95, 0.86)
@@ -280,7 +305,7 @@ struct Scene {
         case .evening: (r, g, b) = (1, 0.86, 0.74)
         case .night: (r, g, b) = (0.72, 0.76, 0.92)
         }
-        let cx = team ? 98.0 : 62, cy = Double(wall + (team ? 28 : 4)), rx = team ? 100.0 : 70, ry = team ? 40.0 : 30, board = wall - Scene.strip - 3
+        let cx = 98.0, cy = Double(wall + 28), rx = 100.0, ry = 40.0, board = wall - Scene.strip - 3
         // Every pixel, eight times a second. So whole numbers (of 256), and the pool of light is only worked out once per room size.
         let key = [wall, height]
         if Scene.glows[key] == nil {
@@ -306,38 +331,40 @@ struct Scene {
     private static var glows: [[Int]: [UInt32]] = [:]
 
     /// Ceiling and side walls, coming towards you. Drawn last: whoever leaves disappears behind the door post.
-    private mutating func shell(_ state: State, _ daylight: Daylight) {
-        let color = Scene.wall(state), lit = daylight == .night && [.typing, .thinking, .done].contains(state) ? 0.75 : 1
+    mutating func shell(_ color: UInt32, lit: Double, lamps: [(x: Int, width: Int)], doors: (left: Int?, right: Int?), beyond: (left: UInt32, right: UInt32)) {
         for j in 0..<Scene.ceiling {
             let inset = j * Scene.side / Scene.ceiling
-            rect(inset - Scene.side, j - Scene.ceiling, Scene.fullWidth - 2 * inset, 1, Scene.shade(0xE4E1D8, (0.96 - Double(j) * 0.035) * lit))
-            if (2...4).contains(j) { for x in [24, 76, 128] { rect(x + (1 - x / 60) * j, j - Scene.ceiling, 28, 1, j == 4 ? 0xF3E9B8 : 0xFFFBE2) } }
+            rect(inset - Scene.side, j - Scene.ceiling, columns - 2 * inset, 1, Scene.shade(0xE4E1D8, (0.96 - Double(j) * 0.035) * lit))
+            guard (2...4).contains(j) else { continue }
+            for lamp in lamps { rect(lamp.x + (width / 2 - lamp.x - lamp.width / 2) / 40 * j, j - Scene.ceiling, lamp.width, 1, j == 4 ? 0xF3E9B8 : 0xFFFBE2) }
         }
-        rect(0, -1, Scene.width, 1, Scene.line)
+        rect(0, -1, width, 1, Scene.line)
         for i in 0..<Scene.side {
             // From the front (i = 0) to the corner with the back wall.
             let top = i * Scene.ceiling / Scene.side - Scene.ceiling, bottom = height - (height - wall) * (i + 1) / Scene.side
-            for x in [i - Scene.side, Scene.width + Scene.side - 1 - i] {
-                let side = x < 0 ? 0.62 : 0.74
+            for x in [i - Scene.side, width + Scene.side - 1 - i] {
+                let isLeft = x < 0, side = isLeft ? 0.62 : 0.74
                 rect(x, top, 1, bottom - top, Scene.shade(color, (side + Double(i) * 0.012) * lit))
                 rect(x, bottom - 4, 1, 4, Scene.shade(color, (side - 0.14) * lit))
                 rect(x, top, 1, 1, Scene.line)
                 rect(x, bottom - 1, 1, 2, Scene.line)
-                // A picture on the left wall, seen from the side.
-                if x < 0, (2...6).contains(i) {
+                guard (2...6).contains(i) else { continue }
+                if let open = isLeft ? doors.left : doors.right {
+                    let isOpen = i > 2 && i < 3 + open, behind = isLeft ? beyond.left : beyond.right
+                    rect(x, bottom - 31, 1, 30, i == 2 || i == 6 ? Scene.line : isOpen ? Scene.shade(behind, 0.9) : Scene.shade(0x8B5530, lit))
+                    if isOpen { rect(x, bottom - 6, 1, 5, Scene.shade(behind, 0.6)) } else {
+                        if i == 3 || i == 5 { for y in [27, 13] { rect(x, bottom - y, 1, 9, Scene.shade(0x6E4225, lit)) } }
+                        if i == 3 { rect(x, bottom - 17, 1, 2, 0xFFD95A) }
+                    }
+                } else {
+                    // A picture, seen from the side.
                     let (from, to) = (wall - 41 + i, wall - 19 - i)
                     rect(x, from, 1, to - from, i == 2 || i == 6 ? Scene.line : Scene.shade([0xF6E7C8, 0xE86A4A, 0x3B7A78][i - 3], lit))
                     for y in [from, to] { dot(x, y, Scene.line) }
                 }
-                // The door everybody comes in through.
-                if x > Scene.width, (2...6).contains(i) {
-                    rect(x, bottom - 31, 1, 30, i == 2 || i == 6 ? Scene.line : Scene.shade(0x8B5530, lit))
-                    if i == 3 || i == 5 { for y in [27, 13] { rect(x, bottom - y, 1, 9, Scene.shade(0x6E4225, lit)) } }
-                    if i == 5 { rect(x, bottom - 17, 1, 2, 0xFFD95A) }
-                }
             }
         }
-        for x in [-1, Scene.width] { rect(x, -1, 1, wall + 1, Scene.line) }
+        for x in [-1, width] { rect(x, -1, 1, wall + 1, Scene.line) }
     }
 
     // MARK: People
@@ -364,7 +391,7 @@ struct Scene {
         sprite(head + body, lying ? x - hair : x, lying ? y : y - hair, colors, flipped: flipped, lying: lying)
     }
 
-    private mutating func walker(_ look: Int, shirt: Int, _ step: Step, _ frame: Int) {
+    mutating func walker(_ look: Int, shirt: Int, _ step: Step, _ frame: Int) {
         let moves = step.dx != 0 || (step.dy != 0 && frame > 0), top = wall + step.at.y - 21
         shadow(step.at.x + 1, wall + step.at.y, 10, 2)
         let legs = moves && frame / 2 % 2 == 0 ? Art.legsTogether : Art.legs
@@ -387,7 +414,7 @@ struct Scene {
         for seam in [x + 4, x + 7] { rect(seam, wall + 49, 1, 4, 0x2E3344) }
     }
 
-    private mutating func lead(_ state: State, _ look: Int, _ x: Int, _ y: Int, frame: Int, team: Bool, rest: Rest, party: Int?, jump: Int) {
+    private mutating func lead(_ state: State, _ look: Int, _ x: Int, _ y: Int, frame: Int, rest: Rest, party: Int?, jump: Int) {
         let colors = Scene.colors(look, shirt: look / 60), sleeve = colors["D"]!, skin = colors["S"]!
         let blink = frame / 2 % 4 < 2
         shadow(x - 2, y + 22, 13, 2)
@@ -409,9 +436,9 @@ struct Scene {
 
         switch state {
         case .failed:
-            person(Art.front, Art.torso + Art.legs, look, shirt: look / 60, team ? 6 : 10, team ? wall + 47 : wall + 15, lying: true)
+            person(Art.front, Art.torso + Art.legs, look, shirt: look / 60, 6, wall + 47, lying: true)
         case .stuck:
-            despair(look, x, y, frame, team: team)
+            despair(look, x, y, frame)
         case .waiting:
             block(x + (blink ? 11 : 12), y + 1, 2, 3, skin)
             block(x + 11, y + 5, 2, 6, sleeve)
@@ -442,11 +469,11 @@ struct Scene {
     }
 
     /// Nothing works: both hands in the hair, and paper everywhere.
-    private mutating func despair(_ look: Int, _ x: Int, _ y: Int, _ frame: Int, team: Bool) {
+    private mutating func despair(_ look: Int, _ x: Int, _ y: Int, _ frame: Int) {
         let colors = Scene.colors(look, shirt: look / 60), skin = colors["S"]!, sleeve = colors["T"]!, beat = frame % 64
         // Shakes the head for a while, then just sits there for a moment.
         let shaking = beat < 40, turn = shaking ? [0, 1, 0, -1][frame / 2 % 4] : 0, head = y + 3 + (shaking ? 0 : 1), x0 = x
-        let floor = team ? y + 22 : wall + 17
+        let floor = y + 22
         for (dx, dy) in [(9, 3), (15, 7), (4, 8), (19, 2)] { paper(x0 + dx, floor + dy) }
         person(Art.front, Art.torsoWithoutArms + Art.shortLegs, look, shirt: look / 60, x + turn, head, changed: ["E": skin, "W": skin, "e": skin, "M": 0x5A1E28, "R": Scene.mix(skin, 0xE03A2F, 0.5)])
         let x = x + turn
@@ -575,6 +602,7 @@ enum Art {
         "A": "25755", "B": "65656", "C": "34443", "D": "65556", "E": "74647", "F": "74644", "G": "34553", "H": "55755", "I": "72227", "J": "11152", "K": "55655", "L": "44447",
         "M": "57755", "O": "25552", "P": "65644", "R": "65655", "S": "34216", "T": "72222", "U": "55557", "V": "55552", "X": "55255", "Y": "55222", "Z": "71247",
     ]
+    static let digits = ["75557", "26227", "71747", "71717", "55711", "74717", "74757", "71111", "75757", "75717"]
     static let gear = ["...#.#...", ".#######.", ".##...##.", "###...###", ".##...##.", ".#######.", "...#.#..."]
     static let hourglass = ["#######", ".#ooo#.", "..#o#..", "...#...", "..#.#..", ".#.o.#.", "#######"]
     static let cross = ["##...##", "###.###", ".#####.", "..###..", ".#####.", "###.###", "##...##"]

@@ -23,10 +23,10 @@ struct Step: Equatable {
     var fetches: Drink?
 }
 
-/// The team room: an aisle along the wall, a lane on the right and a path in front, around one big table.
+/// An office: an aisle along the wall, a lane on the right and a path in front, around one big table.
 enum Floor {
     static let depth = 62, aisle = 20, lane = 168, front = 59, seats = 11
-    static let door = Spot(x: 180, y: aisle)
+    static let door = Spot(x: 180, y: aisle), armchair = Spot(x: 143, y: front)
 
     /// Even seats are behind the table, odd ones in front of it.
     static func seat(_ n: Int) -> Spot { n % 2 == 0 ? Spot(x: 46 + n / 2 * 15, y: 26) : Spot(x: 53 + n / 2 * 15, y: front) }
@@ -136,12 +136,14 @@ struct Crew {
         let gift = !opening && new.count > items!.count ? new.last : nil
         items = new
 
+        // First they come up the stairs, one behind the other.
+        var entrance = frame + Hall.climb + Hall.swing
         var before = workers, newcomer: Int?
         workers = []
         for task in team {
             if let i = before.firstIndex(where: { $0.task.text == task.text }) {
                 var worker = before.remove(at: i)
-                if worker.task.kind == .inLine, task.kind != .inLine {
+                if worker.task.kind == .inLine, task.kind != .inLine, worker.arrived <= frame {
                     (worker.from, worker.arrived, worker.delivery) = (Floor.standing(worker.seat), frame, nil)
                 }
                 worker.task = task
@@ -150,23 +152,33 @@ struct Crew {
                 let taken = Set((workers + before).map(\.seat))
                 let seat = (0...).first { !taken.contains($0) }!
                 // Whoever was there before the window opened is already seated, each at another point of their round.
-                workers.append(Worker(task: task, seat: seat, arrived: opening ? -300 - stableHash(task.text) % 900 : frame))
+                workers.append(Worker(task: task, seat: seat, arrived: opening ? -300 - stableHash(task.text) % 900 : entrance))
                 workers[workers.count - 1].name = Talk.name(stableHash(task.text), not: [lead] + (workers + before).map(\.name))
-                if !opening { newcomer = workers.count - 1 }
+                if !opening {
+                    newcomer = workers.count - 1
+                    entrance += 20
+                }
             }
         }
         guard let gift else { return }
-        let delivery = Delivery(item: gift, started: frame)
+        let delivery = Delivery(item: gift, started: newcomer.map { workers[$0].arrived } ?? entrance)
         if let newcomer { workers[newcomer].delivery = delivery } else { courier = delivery }
+    }
+
+    /// Who comes in from the corridor, and how many frames ago they went through the door.
+    func entering(_ frame: Int, look: Int) -> [(look: Int, shirt: Int, carries: Bool, t: Int)] {
+        guard frame > 0 else { return [] }
+        let all = workers.filter { $0.from == Floor.door }.map { ($0.look, $0.seat, $0.delivery != nil, frame - $0.arrived) } + (courier.map { [(look / 3 + 11, 4, true, frame - $0.started)] } ?? [])
+        return all.filter { $0.3 < Hall.swing }
     }
 
     /// A lead who has had nothing to do for a minute goes to the armchair, and gets drinks from there.
     func lead(_ frame: Int, look: Int) -> Rest {
         guard frame > 0, let restingSince else { return Rest() }
-        let t = frame - restingSince - 60 * 8, chair = [Spot(x: 77, y: 28), Spot(x: 77, y: 22)], way = [Spot(x: 22, y: 28)] + chair
+        let t = frame - restingSince - 60 * 8, way = [Spot(x: 18, y: 40), Spot(x: 18, y: Floor.front), Floor.armchair]
         if t < 0 { return Rest() }
         if let step = Floor.walk(way, t) { return Rest(step: step) }
-        let now = Floor.breaks(t - Floor.length(way), look: look) { [Spot(x: $0, y: 23), Spot(x: $0, y: 28)] + chair }
+        let now = Floor.breaks(t - Floor.length(way), look: look) { [Spot(x: $0, y: Floor.aisle), Spot(x: Floor.lane, y: Floor.aisle), Spot(x: Floor.lane, y: Floor.front), Floor.armchair] }
         return Rest(step: now.step, cup: now.cup, inArmchair: now.step == nil)
     }
 

@@ -10,7 +10,7 @@ enum Theme: Int, CaseIterable {
         .music: "music muziek song audio podcast sound radio band", .food: "recipe recept food restaurant bakery bakker menu cook kitchen keuken cafe coffee pizza catering eten",
         .photo: "photo foto gallery portrait wedding portfolio camera studio", .travel: "travel trip reis hotel boat flight booking map tour vakantie museum",
         .game: "game play arcade pixel spel quest", .shop: "shop store winkel price prijs product cart order", .garden: "garden tuin plant flower bloem farm green",
-        .money: "money geld finance budget tax bank invoice factuur crypto data stats dashboard analytics", .robot: "ai bot robot agent assistant jarvis brain llm gpt claude mcp",
+        .money: "money geld finance budget tax bank invoice factuur crypto data stats dashboard analytics", .robot: "ai bot robot agent assistant brain llm gpt claude mcp",
         .design: "web website site page landing design blog brand logo app",
     ]
 
@@ -47,7 +47,7 @@ struct Decor: Hashable {
 extension Scene {
     // MARK: The empty room
 
-    mutating func room(_ state: State, _ daylight: Daylight, _ decor: Decor, team: Bool) {
+    mutating func room(_ state: State, _ daylight: Daylight, _ decor: Decor) {
         let color = Scene.wall(state), w = wall
         rect(0, 0, Scene.width, w, color)
         let soft = Scene.shade(color, 0.94), groove = Scene.shade(color, 0.84), bright = Scene.lighter(color, 0.14)
@@ -88,19 +88,11 @@ extension Scene {
             dot(145 + i * 5, w - 20, Scene.shade(mug, 0.78))
         }
         // At the door.
-        let mat = team ? w + Floor.aisle - 3 : w + 23
+        let mat = w + Floor.aisle - 3
         rect(167, mat, 22, 5, Scene.shade(decor.fabric, 0.6))
         for x in stride(from: 168, to: 188, by: 2) { rect(x, mat + 1, 1, 3, Scene.shade(decor.fabric, 0.85)) }
-        if team {
-            poster(decor.paper, 39, w - 22)
-            poster(decor.paper + 1 + decor.floor % 3, 55, w - 22)
-        } else {
-            // A bin under the desk, with a page that did not work out.
-            block(50, w + 13, 5, 6, 0x9AA1AE)
-            for x in [51, 53] { rect(x, w + 14, 1, 5, 0x7B8290) }
-            rect(50, w + 13, 5, 1, 0xC7CCD6)
-            rect(51, w + 11, 3, 2, Scene.white)
-        }
+        poster(decor.paper, 39, w - 22)
+        poster(decor.paper + 1 + decor.floor % 3, 55, w - 22)
     }
 
     private mutating func floor(_ decor: Decor) {
@@ -227,17 +219,6 @@ extension Scene {
         rect(x, top + h + 1, w, 1, 0x84502E)
     }
 
-    /// What lies on the desk of somebody who works alone.
-    mutating func deskThings() {
-        let w = wall
-        for x in [44, 60] { rect(x, w + 10, 6, 1, 0x4A2A16); rect(x + 2, w + 10, 2, 1, 0xE0B65C) }
-        rect(47, w + 1, 7, 4, 0xF2EFE4)
-        rect(48, w + 2, 5, 1, 0xB9BFCA)
-        rect(48, w + 4, 3, 1, 0xB9BFCA)
-        block(60, w - 3, 2, 3, 0x3B82C4)
-        for (x, c) in [(60, 0xE3C23F), (61, 0xD6455D)] as [(Int, UInt32)] { rect(x, w - 6, 1, 2, c) }
-    }
-
     /// At the end of the big table, where nobody sits.
     mutating func tableThings() {
         let w = wall
@@ -250,36 +231,36 @@ extension Scene {
     }
 
     mutating func armchair(_ decor: Decor, _ look: Int?, _ drink: Drink?, _ frame: Int) {
-        let w = wall
-        shadow(74, w + 15, 19, 4)
+        let w = wall + 36, left = Floor.armchair.x - 77
+        shadow(left + 74, w + 15, 19, 4)
         if decor.theme.hasCanvasChair {
             // A director's chair.
-            for (x, dx) in [(76, 1), (89, -1)] { for i in 0..<8 { rect(x + dx * i * 12 / 8, w + 10 + i, 2, 1, 0xB98A52) } }
-            for x in [75, 90] { block(x, w - 3, 1, 14, 0xB98A52) }
-            block(76, w - 2, 14, 6, 0x23232B)
-            rect(79, w, 8, 1, 0xF2EFE4)
-            rect(80, w + 2, 6, 1, 0xF2EFE4)
-            if let look { person(Art.front, Art.torso, look, shirt: look / 60, 77, w - 5) }
-            block(76, w + 9, 14, 2, 0x23232B)
-            for x in [74, 89] { block(x, w + 4, 3, 1, 0xD3A468) }
+            for (x, dx) in [(76, 1), (89, -1)] { for i in 0..<8 { rect(left + x + dx * i * 12 / 8, w + 10 + i, 2, 1, 0xB98A52) } }
+            for x in [75, 90] { block(left + x, w - 3, 1, 14, 0xB98A52) }
+            block(left + 76, w - 2, 14, 6, 0x23232B)
+            rect(left + 79, w, 8, 1, 0xF2EFE4)
+            rect(left + 80, w + 2, 6, 1, 0xF2EFE4)
+            if let look { person(Art.front, Art.torso, look, shirt: look / 60, Floor.armchair.x, w - 5) }
+            block(left + 76, w + 9, 14, 2, 0x23232B)
+            for x in [74, 89] { block(left + x, w + 4, 3, 1, 0xD3A468) }
         } else {
             let cloth: UInt32 = 0x4F8092
-            block(76, w - 1, 14, 9, cloth)
-            rect(77, w - 1, 12, 1, Scene.lighter(cloth, 0.25))
-            for x in [80, 85] { dot(x, w + 3, Scene.shade(cloth, 0.6)) }
-            if let look { person(Art.front, Art.torso, look, shirt: look / 60, 77, w - 5) }
-            block(77, w + 9, 12, 6, Scene.lighter(cloth, 0.1))
-            rect(77, w + 9, 12, 1, Scene.lighter(cloth, 0.35))
-            rect(77, w + 13, 12, 2, Scene.shade(cloth, 0.8))
+            block(left + 76, w - 1, 14, 9, cloth)
+            rect(left + 77, w - 1, 12, 1, Scene.lighter(cloth, 0.25))
+            for x in [80, 85] { dot(left + x, w + 3, Scene.shade(cloth, 0.6)) }
+            if let look { person(Art.front, Art.torso, look, shirt: look / 60, Floor.armchair.x, w - 5) }
+            block(left + 77, w + 9, 12, 6, Scene.lighter(cloth, 0.1))
+            rect(left + 77, w + 9, 12, 1, Scene.lighter(cloth, 0.35))
+            rect(left + 77, w + 13, 12, 2, Scene.shade(cloth, 0.8))
             for x in [75, 89] {
-                block(x, w + 5, 2, 11, Scene.shade(cloth, 0.82))
-                rect(x, w + 5, 2, 1, Scene.lighter(cloth, 0.2))
+                block(left + x, w + 5, 2, 11, Scene.shade(cloth, 0.82))
+                rect(left + x, w + 5, 2, 1, Scene.lighter(cloth, 0.2))
             }
         }
         if let look {
             let trousers = Scene.colors(look, shirt: 0)["P"]!
-            for x in [79, 84] { block(x, w + 11, 3, 6, trousers); rect(x + 2, w + 11, 1, 5, Scene.shade(trousers, 0.74)); rect(x, w + 16, 3, 2, 0x2A2430) }
-            if let drink { cup(drink, 88, w + 5, frame / 2) }
+            for x in [79, 84] { block(left + x, w + 11, 3, 6, trousers); rect(left + x + 2, w + 11, 1, 5, Scene.shade(trousers, 0.74)); rect(left + x, w + 16, 3, 2, 0x2A2430) }
+            if let drink { cup(drink, left + 88, w + 5, frame / 2) }
         }
     }
 
@@ -397,7 +378,7 @@ extension Scene {
         rect(x + 1, y + 4, 5, 1, 0xFFF1B0)
     }
 
-    mutating func draw(_ item: Item, _ decor: Decor, team: Bool, tick: Int) {
+    mutating func draw(_ item: Item, _ decor: Decor, tick: Int) {
         let w = wall, top = w - 22, x: Int, y: Int
         switch item {
         case .lamp: break // stands on the table, which comes later
@@ -417,7 +398,7 @@ extension Scene {
             }
             rect(76, top + 10, 13, 1, 0x3A7A3C)
         case .plant:
-            (x, y) = team ? (23, w - 11) : (3, w + 10)
+            (x, y) = (23, w - 11)
             shadow(x + 2, y + 15, 9, 2)
             block(x + 3, y + 11, 5, 5, 0xE8E4DA)
             rect(x + 2, y + 11, 7, 1, 0xF6F3EA)
@@ -442,7 +423,7 @@ extension Scene {
                 }
             }
         case .rug:
-            let (left, top, width, depth) = team ? (24, w + 40, 148, 19) : (50, w + 9, 112, 17)
+            let (left, top, width, depth) = (24, w + 40, 148, 19)
             for j in stride(from: top, to: top + depth, by: 2) { dot(left - 1, j, 0xF0DDB0); dot(left + width, j, 0xF0DDB0) }
             rect(left, top, width, depth, Scene.shade(decor.rug, 0.78))
             rect(left + 2, top + 2, width - 4, depth - 4, 0xE0B65C)
@@ -456,7 +437,7 @@ extension Scene {
                 dot(x + 7, y + 2, Scene.shade(decor.rug, 0.8))
             }
         case .cat:
-            (x, y) = team ? (8, w + 46) : (96, w + 19)
+            (x, y) = (8, w + 46)
             shadow(x, y + 5, 14, 2)
             sprite(tick % 16 < 8 ? Art.cat : Art.catBreathing, x, y, ["o": 0xE59A48, "d": 0xB9702B, "k": Scene.line, "w": 0xF8DDB8])
         case .ivy:
@@ -464,7 +445,7 @@ extension Scene {
             block(29, top + 2, 4, 2, 0xE8E4DA)
             sprite([".gl.gdl.", "gdg..gg.", "l......d", "g......l", "d......g", ".......d"], 27, top, ["g": 0x4FA85A, "d": 0x2F7A45, "l": 0x86D07C], outlined: false)
         case .beanbag:
-            (x, y) = team ? (2, w + 5) : (151, w + 11)
+            (x, y) = (2, w + 5)
             shadow(x, y + 7, 14, 2)
             sprite(Art.beanbag, x, y, ["c": 0x9A78D8, "d": 0x7A5BB5, "l": 0xB79BEA])
         case .skateboard:
@@ -473,7 +454,7 @@ extension Scene {
             rect(2, w - 6, 1, 7, 0xFFD23F)
             for wheel in [w - 7, w + 1] { rect(4, wheel, 1, 2, Scene.white) }
         case .dog:
-            (x, y) = team ? (3, w + 54) : (20, w + 20)
+            (x, y) = (3, w + 54)
             shadow(x, y + 4, 14, 2)
             sprite(tick % 24 < 20 ? Art.dog : Art.dogWagging, x, y, ["w": 0xF1DFC0, "b": 0x8A5A34, "k": Scene.line, "s": 0xD3BC96])
         case .lights:

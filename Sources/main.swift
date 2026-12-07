@@ -27,7 +27,7 @@ final class SceneView: NSView {
             if oldValue?.height != picture?.height { invalidateIntrinsicContentSize() }
         }
     }
-    override var intrinsicContentSize: NSSize { picture.map { NSSize(width: Scene.fullWidth * Scene.scale, height: ($0.height + Scene.ceiling) * Scene.scale) } ?? .zero }
+    override var intrinsicContentSize: NSSize { picture.map { NSSize(width: $0.size.columns * Scene.scale, height: $0.size.rows * Scene.scale) } ?? .zero }
 
     /// Writes the lines on the board.
     var lines: [ScreenLine] = [] {
@@ -211,10 +211,10 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    var pictureHeight: CGFloat { scene.intrinsicContentSize.height }
+    var boardRows: Int { scene.lines.reduce(0) { $0 + $1.rows } }
+    var entering: [(look: Int, shirt: Int, carries: Bool, t: Int)] { crew.entering(frameNumber, look: look) }
     func pictureFrame(in view: NSView) -> NSRect { scene.convert(scene.bounds, to: view) }
-    /// Leaves room above the office.
-    func lift(_ space: CGFloat) { if edgeInsets.top != space { edgeInsets.top = space } }
+    var picture: Scene? { scene.picture }
 
     func update(_ incoming: Session) {
         var new = incoming
@@ -265,7 +265,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         think(frame)
         let picture = Scene(state: session.state, look: stableHash(session.id), frame: frame, hour: Calendar.current.component(.hour, from: Date()), crew: crew,
                             items: session.items.map(\.item), screen: scene.lines, doing: session.detail, party: party.map { frame - $0 },
-                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text), $0.aloud) }, decor: Decor(stableHash(session.project), theme), name: leadName)
+                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text), $0.aloud) }, decor: Decor(stableHash(session.project), theme), name: leadName, rows: rows, doors: doors, guest: guest)
         scene.picture = picture
         scene.show(thought?.text, at: picture.bubble)
     }
@@ -294,6 +294,11 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
     private var look: Int { stableHash(session.id) }
     private var theme: Theme { .of(session.project, title: session.task) }
     let leadName: String
+    /// The same in all offices.
+    var rows = Scene.boardRows
+    /// How far they are open; without a corridor on the left there is no door there.
+    var doors: (left: Int?, right: Int) = (nil, 0)
+    var guest: Person?
     var canTalk: Bool { party == nil && Talk.reply(session.state) != nil }
     func say(_ text: String) { call = (text, frameNumber + 42) }
 
@@ -302,8 +307,9 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         if let call, frame < call.until, canTalk { return thought = (-1, nil, call.text, true) }
         let t = frame + look % 90, slot = t / 90, part = t % 90
         guard frame > 0, canTalk, session.state != .waiting else { return thought = nil }
-        if slot % 2 == 1, !crew.workers.isEmpty, session.state != .stuck {
-            let seed = stableHash("\(slot) talk \(session.id)"), people = [(seat: nil as Int?, name: leadName)] + crew.workers.map { ($0.seat, $0.name) }
+        let team = crew.workers.filter { $0.arrived <= frame } // not those on the stairs
+        if slot % 2 == 1, !team.isEmpty, session.state != .stuck {
+            let seed = stableHash("\(slot) talk \(session.id)"), people = [(seat: nil as Int?, name: leadName)] + team.map { ($0.seat, $0.name) }
             let a = people[seed % people.count], b = people[(seed + 1) % people.count], lines = (Talk.themed[theme] ?? []) + Talk.team, line = lines[seed / 5 % lines.count]
             thought = part < 40 ? (slot, a.seat, Talk.fill(line.0, a.name, b.name), true) : (44..<84).contains(part) ? (slot, b.seat, Talk.fill(line.1, a.name, b.name), true) : nil
             return
@@ -311,8 +317,8 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         guard part < 48 else { return thought = nil }
         guard thought?.slot != slot else { return }
         let seed = stableHash("\(slot) \(session.id)")
-        let walking = crew.workers.filter { $0.now(frame, roams: true).step != nil }
-        let people = session.state == .stuck ? [nil] : walking.isEmpty || seed % 3 == 0 ? [nil] + crew.workers.map(Optional.some) : walking.map(Optional.some)
+        let walking = team.filter { $0.now(frame, roams: true).step != nil }
+        let people = session.state == .stuck ? [nil] : walking.isEmpty || seed % 3 == 0 ? [nil] + team.map(Optional.some) : walking.map(Optional.some)
         let who = people[seed / 7 % people.count], rest = crew.lead(frame, look: stableHash(session.id))
         let activity: String
         if let step = who == nil ? rest.step : who!.now(frame, roams: true).step {
@@ -576,10 +582,87 @@ enum Edge: String {
 
 /// The building all offices are in, cut open at the front, with the limits of the plan above it.
 final class FloorPlan: NSView {
-    struct Office: Equatable { var frame: NSRect, picture: NSRect }
+    struct Office: Equatable { var frame: NSRect, picture: NSRect, wall: Int, height: Int }
 
     static let wall: CGFloat = 14, spacing: CGFloat = 12, barHeight: CGFloat = 34, roof: CGFloat = 54, ground: CGFloat = 18
-    var offices: [Office] = [] { didSet { if offices != oldValue { needsDisplay = true } } }
+    /// Below the name plates, so people fit under the stairs.
+    static let entrance: CGFloat = 14
+    /// A corridor with its two thin walls.
+    static func hall(_ isRow: Bool) -> CGFloat { CGFloat((Hall.columns(hasLift: !isRow) + 4) * Scene.scale) }
+    private(set) var offices: [Office] = [], halls: [Hall] = []
+    private var hallViews: [SceneView] = []
+    private var street: Int { Int((bounds.height - FloorPlan.ground) / 2) }
+
+    func build(_ new: [Office], isRow: Bool) {
+        let newHalls = FloorPlan.halls(new, isRow: isRow, street: street)
+        guard new != offices || newHalls != halls else { return }
+        (offices, halls) = (new, newHalls)
+        needsDisplay = true
+        while hallViews.count > halls.count { hallViews.removeLast().removeFromSuperview() }
+        while hallViews.count < halls.count {
+            let view = SceneView()
+            view.setAccessibilityElement(false)
+            addSubview(view)
+            hallViews.append(view)
+        }
+        for (hall, view) in zip(halls, hallViews) { view.frame = NSRect(x: hall.x * 2, y: hall.y * 2, width: hall.size.columns * 2, height: hall.size.rows * 2) }
+    }
+
+    /// Every office has one on its right, with the stairs. In a row it is also the way to the next office; a pile has a lift.
+    static func halls(_ offices: [Office], isRow: Bool, street: Int) -> [Hall] {
+        offices.enumerated().map { i, office in
+            let next = !isRow && i + 1 < offices.count ? Int(offices[i + 1].picture.minY / 2) : street
+            return Hall(wall: office.wall, height: office.height, below: next - Int(office.picture.maxY / 2), hasLift: !isRow, hasRightDoor: isRow && i + 1 < offices.count,
+                        number: i, floor: isRow ? 1 : offices.count - i, x: Int(office.frame.maxX / 2) + 2, y: Int(office.picture.minY / 2))
+        }
+    }
+
+    private func lift(_ frame: Int) -> Lift.Moment? { halls.first?.hasLift == true ? Lift(stops: halls.count + 1).now(frame) : nil }
+
+    /// `entering` is who is on the way to each office.
+    func traffic(_ frame: Int, entering: [[(look: Int, shirt: Int, carries: Bool, t: Int)]]) -> [Traffic] {
+        let lift = lift(frame)
+        return zip(halls, entering).map { hall, entering in
+            var now = hall.visit(frame)
+            for one in entering {
+                now.left = max(now.left, Hall.ajar(one.t))
+                now.street = max(now.street, Hall.ajar(one.t + Hall.climb))
+                guard var step = Hall.walk(hall.toOffice, one.t + Hall.climb) else { continue }
+                step.carries = one.carries
+                now.people.append(Person(look: one.look, shirt: one.shirt, step: step))
+            }
+            if let lift, lift.floor == hall.number, let (t, back) = lift.walks {
+                now.street = max(now.street, Hall.ajar(back ? t - Hall.climb : t))
+                if let step = Hall.walk(back ? hall.toLift.reversed() : hall.toLift, t) { now.people.append(Person(look: lift.look, shirt: lift.look / 60, step: step)) }
+            }
+            return now
+        }
+    }
+
+    /// `walls` are the colours of the offices.
+    func drawHalls(_ frame: Int, _ traffic: [Traffic], walls: [UInt32]) {
+        // The floor of the lift at every stop; the street is out of sight.
+        let stops = halls.map { $0.y + Scene.ceiling + $0.wall } + [street + 40], lift = lift(frame)
+        var cabin = 0
+        if let lift {
+            let eased = lift.part * lift.part * (3 - 2 * lift.part), way = stops[lift.to] - stops[lift.from]
+            cabin = stops[lift.from] + Int(Double(way) * eased)
+        }
+        for (i, (hall, view)) in zip(halls, hallViews).enumerated() where i < min(traffic.count, walls.count) {
+            let isDown = !hall.hasLift || i == halls.count - 1, outside: UInt32 = !isDown ? 0x4A4652 : daylight == .night ? 0x27335C : 0xA9D8F0
+            view.picture = Scene(hall, frame: frame, daylight: daylight, traffic: traffic[i], lift: lift, cabin: cabin - hall.y - Scene.ceiling,
+                                 beyond: (walls[i], i + 1 < walls.count ? walls[i + 1] : 0), outside: outside)
+        }
+    }
+
+    // Everything that is not an office moves the window.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit is SceneView || type(of: hit) == NSStackView.self ? self : hit
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+
     var daylight = Daylight.day { didSet { if daylight != oldValue { needsDisplay = true } } }
     var usage: Usage? { didSet { if usage != oldValue { needsDisplay = true } } }
     override var isFlipped: Bool { true }
@@ -684,17 +767,9 @@ final class FloorPlan: NSView {
         }
     }
 
-    private func drawWindow(_ x: Int, _ y: Int, lit: Bool) {
-        block(x, y, 12, 14, 0xF2EFE4)
-        let glass: UInt32 = daylight == .night ? (lit ? 0xFFD98A : 0x27335C) : 0xA9D8F0
-        for i in 0..<4 { fill(x + 1 + i % 2 * 5 + i % 2, y + 1 + i / 2 * 6 + i / 2, 5 - i % 2, 6 - i / 2, glass) }
-        fill(x + 2, y + 2, 1, 3, Scene.lighter(glass, 0.5))
-        block(x - 1, y + 15, 14, 1, 0xC7CCD6)
-    }
-
     override func draw(_ dirtyRect: NSRect) {
         drawUsage()
-        let width = Int(bounds.width / 2), top = Int(FloorPlan.barHeight / 2), roof = top + Int(FloorPlan.roof / 2), street = Int((bounds.height - FloorPlan.ground) / 2)
+        let width = Int(bounds.width / 2), top = Int(FloorPlan.barHeight / 2), roof = top + Int(FloorPlan.roof / 2)
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         drawSky(width, top, roof)
         bricks(0, roof, width, street - roof)
@@ -703,12 +778,6 @@ final class FloorPlan: NSView {
             let x = Int(office.frame.minX / 2), w = Int(office.frame.width / 2), up = Int(office.picture.minY / 2), down = Int(office.picture.maxY / 2)
             let isLast = office.frame.maxY >= (offices.map(\.frame.maxY).max() ?? 0) - 1 || offices.allSatisfy { $0.frame.minY == office.frame.minY }
             let end = isLast ? street : Int(office.frame.maxY / 2)
-            // Where the office is lower than the one next to it, the building goes on above it.
-            let above = up - Int(office.frame.minY / 2), floors = above / 30
-            for floor in 0..<max(floors, above > 24 ? 1 : 0) {
-                let y = Int(office.frame.minY / 2) + above * (2 * floor + 1) / (2 * max(1, floors)) - 8
-                for (i, left) in stride(from: x + 14, to: x + w - 16, by: 30).enumerated() { drawWindow(left, y, lit: (i * 5 + x + floor * 7) % 3 != 0) }
-            }
             fill(x - 1, up - 1, w + 2, end - up + 1, Scene.line)
             // The name plate: plain, so it is easy to read.
             fill(x, down, w, end - down, dark ? 0x2B282D : 0xF3EEE8)
@@ -716,6 +785,7 @@ final class FloorPlan: NSView {
             fill(x, down + 1, w, 1, dark ? 0x57525C : 0xFFFFFF)
             if !isLast { slab(end, width) }
         }
+        for hall in halls { fill(hall.x - 2, hall.y - 1, hall.size.columns + 4, hall.size.rows + 1, Scene.line) }
         slab(roof - 5, width)
         drawRoof(width, roof - 6)
         // The street
@@ -771,9 +841,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.mainMenu = App.editMenu()
         panel.delegate = self
 
-        rooms.orientation = edge.isRow ? .horizontal : .vertical
-        rooms.alignment = edge.isRow ? .top : .leading
-        rooms.spacing = FloorPlan.spacing
+        arrange()
         rooms.translatesAutoresizingMaskIntoConstraints = false
         page.addSubview(rooms)
         NSLayoutConstraint.activate([rooms.topAnchor.constraint(equalTo: page.topAnchor, constant: FloorPlan.barHeight + FloorPlan.roof),
@@ -885,8 +953,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let turned = new.isRow != edge.isRow
         edge = new
         if !demo { UserDefaults.standard.set(new.rawValue, forKey: "edge") }
-        rooms.orientation = new.isRow ? .horizontal : .vertical
-        rooms.alignment = new.isRow ? .top : .leading
+        arrange()
         var frame = NSRect(origin: panel.frame.origin, size: wantedSize(in: screen))
         frame.origin.y = panel.frame.maxY - frame.height
         // After turning, the window would no longer be under the pointer.
@@ -908,18 +975,24 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return frame
     }
 
+    private func arrange() {
+        rooms.orientation = edge.isRow ? .horizontal : .vertical
+        rooms.alignment = edge.isRow ? .top : .leading
+        rooms.spacing = edge.isRow ? FloorPlan.hall(true) : FloorPlan.spacing
+    }
+
     private func wantedSize(in screen: NSRect) -> NSSize {
         // macOS changes this by itself when a mouse is connected, and wide bars would cover part of the rooms.
         scroll.scrollerStyle = .overlay
         page.layoutSubtreeIfNeeded()
-        // Next to each other everybody is on the same floor.
-        let all = rooms.arrangedSubviews.compactMap { $0 as? RoomView }, highest = all.map(\.pictureHeight).max() ?? 0
-        for room in all { room.lift(edge.isRow ? highest - room.pictureHeight : 0) }
-        let office = rooms.fittingSize, size = NSSize(width: office.width + 2 * FloorPlan.wall, height: office.height + FloorPlan.barHeight + FloorPlan.roof + FloorPlan.ground)
+        let all = rooms.arrangedSubviews.compactMap { $0 as? RoomView }
+        let office = rooms.fittingSize, beside = all.isEmpty ? 0 : FloorPlan.hall(edge.isRow)
+        let size = NSSize(width: office.width + beside + 2 * FloorPlan.wall, height: office.height + FloorPlan.barHeight + FloorPlan.roof + FloorPlan.entrance + FloorPlan.ground)
         page.setFrameSize(size)
         page.layoutSubtreeIfNeeded()
-        page.offices = all.map { .init(frame: $0.convert($0.bounds, to: page), picture: $0.pictureFrame(in: page)) }
         page.daylight = Daylight(hour: Calendar.current.component(.hour, from: Date()))
+        page.build(all.map { .init(frame: $0.convert($0.bounds, to: page), picture: $0.pictureFrame(in: page), wall: $0.picture?.wall ?? 0, height: $0.picture?.height ?? 0) }, isRow: edge.isRow)
+        drawHalls()
         let outer = panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: (size.width * zoom).rounded(), height: (size.height * zoom).rounded())).size
         let fitting = NSSize(width: min(outer.width, screen.width), height: min(outer.height, screen.height))
         let content = panel.contentRect(forFrameRect: NSRect(origin: .zero, size: fitting)).size
@@ -972,7 +1045,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private var call: (from: RoomView, to: RoomView)?
 
-    private func drawRooms() { for case let room as RoomView in rooms.arrangedSubviews { room.draw(frame: frameNumber) } }
+    private func drawRooms() {
+        let all = rooms.arrangedSubviews.compactMap { $0 as? RoomView }, traffic = page.traffic(frameNumber, entering: all.map(\.entering))
+        // The fullest board decides how high they all are.
+        let rows = max(Scene.boardRows, all.map(\.boardRows).max() ?? 0), isNew = all.contains { $0.rows != rows }
+        for (i, room) in all.enumerated() {
+            room.rows = rows
+            room.doors = (edge.isRow && i > 0 ? i <= traffic.count ? traffic[i - 1].right : 0 : nil, i < traffic.count ? traffic[i].left : 0)
+            room.guest = i > 0 && i <= traffic.count ? traffic[i - 1].guest : nil
+            room.draw(frame: frameNumber)
+        }
+        if isNew { fit() } else { drawHalls() }
+    }
+
+    private func drawHalls() {
+        let all = rooms.arrangedSubviews.compactMap { $0 as? RoomView }
+        page.drawHalls(frameNumber, page.traffic(frameNumber, entering: all.map(\.entering)), walls: all.map { Scene.wall($0.session.state) })
+    }
 
     func show(_ all: [Session]) {
         let dismissed = Set(UserDefaults.standard.stringArray(forKey: "dismissed") ?? [])

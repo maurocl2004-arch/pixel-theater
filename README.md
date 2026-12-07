@@ -53,6 +53,8 @@ hold the mouse on a room or on the total to see it. Counting starts with the tra
 
 - An office fits its project, going by the name: a film project gets a film set, a recipe app a kitchen, a game an arcade. There are
   thirteen kinds, and every project has its own wallpaper, floor and curtains.
+- All offices are in one building, with corridors between them. For every new task somebody comes in from the street, climbs the stairs
+  and walks through the office door, which opens and closes. Stacked offices also have a lift.
 - Everybody has a name. They think about what they are doing, talk to each other and call other offices. These are fixed sentences in
   the app, so they cost no tokens.
 - People get coffee, tea or water, the light follows the time of day, and a finished session gets confetti and a sound.
