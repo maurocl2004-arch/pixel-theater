@@ -63,6 +63,8 @@ The colour of the office tells you how it is going.
 The board shows what you asked, what you added while it was busy, what is still in line, and running subagents. Everything on it has
 its own worker, and the colour in front of a task is the shirt of whoever does it.
 
+Ask Claude a question, and the short answer comes on a second board, a whiteboard below the tasks.
+
 Below the office you see the step Claude is at and the tokens the project used. Bars at the top show how much of your plan's session
 and weekly limits is gone.
 
@@ -74,6 +76,8 @@ and weekly limits is gone.
 - **The board** shows a task in at most three lines, and how long ago you gave it. Hold the mouse on one to read all of it. Messages
   such as "yes" or "continue" are not tasks. With orange tape the unfinished tasks are orange with a ✕. When the session is done the
   board is empty.
+- **The second board** shows how Claude's reply to your question begins, until you give the next task. Hold the mouse on it to read more.
+  When you ask something in between other work, it shows the part of the reply that is about your question, or nothing if it cannot find one.
 - **The team** stays until the whole turn is done, or until you say that a task is. Claude Code does not record which of the tasks is
   finished.
 - **Steps** count the tools Claude used for this turn. There is no percentage, because Claude Code does not know one.

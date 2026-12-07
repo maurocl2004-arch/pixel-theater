@@ -320,7 +320,16 @@ extension Scene {
 
     /// Everything the session is busy with, where everybody can see it.
     mutating func board(_ state: State, _ lines: [ScreenLine], _ theme: Theme) {
-        let h = wall - Scene.strip - 7, w = Scene.width - 8
+        let all = wall - Scene.strip - 7, w = Scene.width - 8, h = lines.answerRow.map { $0 * Scene.row - 2 } ?? all
+        if h < all {
+            // A whiteboard for the answers, with two markers.
+            let top = h + 6, high = all - h - 2
+            block(4, top, w, high, 0xB9BFCA)
+            rect(4, top, w, 1, 0xE0E4EA)
+            rect(6, top + 1, w - 4, high - 3, 0xF7F5EE)
+            rect(6, top + 1, w - 4, 1, 0xDDDBD2)
+            for (x, ink) in [(w - 18, 0xD6455D), (w - 9, 0x3B6FC4)] as [(Int, UInt32)] { rect(x, top + high - 2, 6, 1, ink); dot(x + 6, top + high - 2, Scene.line) }
+        }
         block(4, 4, w, h, theme == .film ? 0x1D1D22 : 0xC7CCD6)
         if theme == .film {
             // Like a strip of film.
@@ -344,7 +353,7 @@ extension Scene {
         for i in 0..<5 { rect(Scene.width - 12 + i, 11 - i * 1, 2, 1, Scene.lighter(glass, 0.12)) }
         dot(w + 2, 4 + h - 2, state == .cutoff ? 0xD1242F : 0x5BD68A)
         var y = Scene.screenTop
-        for line in lines {
+        for line in lines where !line.isAnswer {
             if let seat = line.seat {
                 let shirt = Scene.shirts[seat % Scene.shirts.count]
                 rect(Scene.screenLeft, y + 1, 3, 4, shirt)

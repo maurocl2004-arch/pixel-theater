@@ -116,6 +116,16 @@ func selfTest() {
     check(book.total.used == 45 && Tokens.short(11_358_000) == "11.4M", "the total adds up the projects")
     check(["yes", "Continue.", "go on", "if you were cut off somewhere go on", "Resume this session. Check what is left"].allSatisfy { !isTask($0) }, "an answer is not a task")
     check(["add a continue button", "the text is cut off", "ok, now make it blue"].allSatisfy(isTask), "a real task is not mistaken for an answer")
+    check(["do you have ponytail installed already?", "why do you make every thing so dark", "❯ is it done", "where do i put my api keys, and which ones", "hoe werkt dit"].allSatisfy(isQuestion), "a question is found, also without a question mark")
+    check(["when you are done save to github", "do the footer", "what i want is a blue header", "can you fix the header", "open http://a.b/?q=1", "have a look at the footer"].allSatisfy { !isQuestion($0) }, "a task is not a question")
+    let ask = { (text: String) in #"{"type":"user","message":{"content":"\#(text)"}}"# }, say = { (text: String) in #"{"type":"assistant","message":{"id":"m3","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"\#(text)"}]}}"# }
+    let reply = say(#"**Yes**, it is free.\n\nMore about it."#), both = say(#"The header is fixed.\n\n- It took a minute. **Why it was so dark:** your brief asked for it."#)
+    check(transcript(ask("is it free"), reply).answers.map(\.text) == ["Yes, it is free."], "the answer to a question is how the reply begins")
+    check(transcript(prompt, tool, added.replacingOccurrences(of: "add a footer", with: "why is it so dark?"), result, both).answers == [Answer(question: "why is it so dark?", text: "Why it was so dark: your brief asked for it.")], "between other work it is the part about the question")
+    check(transcript(prompt, added.replacingOccurrences(of: "add a footer", with: "are you still busy?"), both).answers.isEmpty && transcript(prompt, end).answers.isEmpty, "no answer is better than a wrong one")
+    check(transcript(ask("is it free"), reply, prompt).answers.isEmpty && transcript(ask("is it free"), tool).answers.isEmpty, "the answer goes away with the next task")
+    let written = ScreenLine(text: "Yes", rows: 2, isAnswer: true), given = ScreenLine(text: "task", rows: 3)
+    check([written].height == 4 && [given, written].height == 6 && [given, written].answerRow == 4 && [given].height == 3, "the second board fits below the first")
     let long = "put them around the same desk but give them a bigger room where they can walk around and it would be fun to see the room change when a new worker brings a plant"
     check(shortened(long).count <= 106 && shortened(long).hasPrefix("Put them around the same desk") && shortened(long).hasSuffix("…"), "a long task is shortened")
     check(cleanPrompt("build these <pasted_content id=\"a1\">\nOne\nTwo</pasted_content id=\"a1\">") == "build these One Two", "pasted text counts, its marks do not")

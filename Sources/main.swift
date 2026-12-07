@@ -36,12 +36,13 @@ final class SceneView: NSView {
             labels.forEach { $0.removeFromSuperview() }
             labels = []
             var y = Scene.ceiling + Scene.screenTop
-            for line in lines {
+            for (i, line) in lines.enumerated() {
+                if line.isAnswer, i == 0 || !lines[i - 1].isAnswer { y = Scene.ceiling + Scene.screenTop + lines.answerRow! * Scene.row }
                 let label = SceneView.label(line)
                 label.maximumNumberOfLines = line.rows
                 label.cell?.truncatesLastVisibleLine = true
                 label.toolTip = line.full
-                let indent = lines.contains { $0.seat != nil } ? SceneView.indent : 0
+                let indent = !line.isAnswer && lines.contains { $0.seat != nil } ? SceneView.indent : 0
                 let left = CGFloat((Scene.side + Scene.screenLeft) * Scene.scale) + indent - 2
                 label.frame = NSRect(x: left, y: CGFloat(y * Scene.scale) - 1, width: CGFloat((Scene.side + Scene.screenRight) * Scene.scale) - left,
                                      height: CGFloat(line.rows) * rowHeight + 1)
@@ -59,7 +60,7 @@ final class SceneView: NSView {
         (style.minimumLineHeight, style.maximumLineHeight) = (rowHeight, rowHeight)
         let label = NSTextField(wrappingLabelWithString: ""), font = NSFont.systemFont(ofSize: 11, weight: .medium)
         label.isSelectable = false
-        let color = line.died ? NSColor(srgbRed: 1, green: 0.68, blue: 0.36, alpha: 1) : NSColor(white: line.waits ? 0.72 : 1, alpha: 1)
+        let color = line.isAnswer ? NSColor(srgbRed: 0.12, green: 0.2, blue: 0.42, alpha: 1) : line.died ? NSColor(srgbRed: 1, green: 0.68, blue: 0.36, alpha: 1) : NSColor(white: line.waits ? 0.72 : 1, alpha: 1)
         let text = NSMutableAttributedString(string: line.text, attributes: [.font: font, .paragraphStyle: style, .foregroundColor: color])
         if !line.time.isEmpty {
             text.append(NSAttributedString(string: "  " + line.time.replacingOccurrences(of: " ", with: "\u{a0}"), attributes: [
@@ -213,7 +214,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    var boardRows: Int { scene.lines.reduce(0) { $0 + $1.rows } }
+    var boardRows: Int { scene.lines.height }
     var entering: [(look: Int, shirt: Int, carries: Bool, t: Int)] { crew.entering(frameNumber, look: look) }
     func pictureFrame(in view: NSView) -> NSRect { scene.convert(scene.bounds, to: view) }
     var picture: Scene? { scene.picture }
@@ -239,12 +240,13 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
             toolTip! += "\nIn this room: " + new.items.map { "\($0.item.name) (\($0.since.formatted(.dateTime.day().month())))" }.joined(separator: ", ")
         }
         if let tokens = new.tokens { toolTip! += "\nTokens of this project: " + tokens.explained }
-        setAccessibilityLabel(([new.project, new.detail, new.task] + new.tasks.map(\.text)).joined(separator: ", "))
+        setAccessibilityLabel(([new.project, new.detail, new.task] + new.tasks.map(\.text) + new.answers.map(\.text)).joined(separator: ", "))
 
         // During the party everybody stays, and so does what they celebrate.
         if dragged == nil, party == nil || new.state != .done {
             crew.update(team: new.team, items: new.items.map(\.item), resting: new.state == .done ? min(4000, Int(Date().timeIntervalSince(new.since)) * 8) : nil, frame: frameNumber, lead: leadName)
-            scene.lines = showsSummary ? new.summary.map { fitted(ScreenLine(text: $0, full: $0)) } : board(new.tasks)
+            scene.lines = (showsSummary ? new.summary.map { fitted(ScreenLine(text: $0, full: $0)) } : board(new.tasks))
+                + new.answers.map { fitted(ScreenLine(text: shortened($0.text, to: 130), full: $0.question + "\n\n" + $0.text, isAnswer: true)) }
         }
 
         if new.prompt == nil { answered = nil }
@@ -349,7 +351,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
 
     private func fitted(_ line: ScreenLine) -> ScreenLine {
         var line = line
-        line.rows = min(3, SceneView.rows(line, marked: !crew.workers.isEmpty))
+        line.rows = min(3, SceneView.rows(line, marked: !line.isAnswer && !crew.workers.isEmpty))
         return line
     }
 
@@ -1208,6 +1210,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     resume: e.0 == .stopped ? "echo This is only a demo" : nil,
                     hint: e.0 == .cutoff ? continueHint : e.0 == .stopped ? resumeHint : nil, tasks: tasks, isOver: e.0 == .done, steps: 14 + i * 9,
                     summary: e.0 == .done ? ["The office window is finished and tested.", "Changed: Scene.swift, main.swift"] : [],
+                    answers: e.0 == .done ? [Answer(question: "Does it also work on a second screen?", text: "Yes. Drag the window to any screen, and it stays there.")] : [],
                     items: Item.allCases.prefix(e.0 == .typing || e.0 == .done ? 99 : i + 3).map { Keepsake(item: $0, since: Date()) },
                     tokens: Tokens(written: 41_000 * (i + 1), read: 380_000 * (8 - i), reread: 0),
                     prompt: e.1.hasPrefix("Needs") ? Prompt(request: "Bash command\nCompress the hero video\nffmpeg -i hero.mov -crf 26 hero.mp4\nDo you want to proceed?", screen: "") : nil,
@@ -1227,6 +1230,7 @@ if arguments.contains("--test") {
         print("\(s.state.rawValue)\t\(s.project)\t\(s.detail)\t\(age(s.since))\t\(s.task)\(s.resume.map { "\n\t" + $0 } ?? "")")
         if let p = s.prompt { print("\tasks: \(p.request)") }
         for t in s.tasks { print("\t- \(t.kind): \(t.text.prefix(100))") }
+        for a in s.answers { print("\t? \(a.question.prefix(100))\n\t= \(shortened(a.text, to: 130))") }
     }
     let book = TokenCounter().count()
     print((book.list + ["Total: \(book.total.short) tokens (\(book.total.explained))"]).joined(separator: "\n"))

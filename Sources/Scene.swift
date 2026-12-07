@@ -15,6 +15,14 @@ struct ScreenLine: Equatable {
     var time = ""
     /// The seat of the worker on it: the mark before the line has the colour of their shirt.
     var seat: Int?
+    /// Written on the second board, below the tasks.
+    var isAnswer = false
+}
+
+extension [ScreenLine] {
+    /// The row the second board starts on. It is only there when there is an answer.
+    var answerRow: Int? { contains(where: \.isAnswer) ? Swift.max(1, filter { !$0.isAnswer }.reduce(0) { $0 + $1.rows }) + 1 : nil }
+    var height: Int { filter { $0.isAnswer || answerRow == nil }.reduce(answerRow ?? 0) { $0 + $1.rows } }
 }
 
 /// The part of the day, by the clock.
@@ -164,7 +172,7 @@ struct Scene {
          rows: Int = Scene.boardRows, doors: (left: Int?, right: Int) = (nil, 0), guest: Person? = nil, mad: Int? = nil) {
         let tick = frame / 2, blink = tick % 4 < 2
         let taped = state == .cutoff || state == .stopped
-        let high = max(rows, screen.reduce(0) { $0 + $1.rows }) * Scene.row + 12 + Scene.strip
+        let high = max(rows, screen.height) * Scene.row + 12 + Scene.strip
         self.init(width: Scene.width, wall: high, height: high + Floor.depth)
         let roams = ![.cutoff, .stopped, .failed].contains(state)
         let busy = state == .typing || state == .thinking, daylight = Daylight(hour: hour)

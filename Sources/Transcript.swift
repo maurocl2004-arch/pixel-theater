@@ -104,6 +104,23 @@ func isTask(_ prompt: String) -> Bool {
     return !prompt.isEmpty && prompt.range(of: chatter, options: [.regularExpression, .caseInsensitive]) == nil
 }
 
+/// A question to Claude, also without a question mark. "When you are done, save it" is not one.
+func isQuestion(_ prompt: String) -> Bool {
+    let verb = "(is|are|was|were|do|does|did|can|will|should)"
+    let start = #"^(\W|and |but |so |ok,? |hey,? )*(which|who|why|how|is|are|was|were|does|did|what(?! (i|you|we) )|(where|when) "# + verb + #"|(do|have|should|can) (i|we|they)|(do|have) you|wie|wat|waar|waarom|hoe|welke)\b"#
+    // A long message is a task, whatever it asks along the way.
+    return prompt.count < 300 && prompt.range(of: #"[^\s/]\?+(?=[\s"”')]|$)|"# + start, options: [.regularExpression, .caseInsensitive]) != nil
+}
+
+/// The words that say what a text is about, cut short so "video" and "videos" are the same.
+private func keywords(_ text: String) -> Set<Substring> {
+    let common: Set<Substring> = ["the", "and", "are", "you", "your", "can", "could", "did", "does", "has", "have", "was", "were", "will", "would", "should", "with", "for", "from", "this", "that", "these", "those", "there",
+                                  "what", "how", "who", "all", "any", "every", "thing", "now", "not", "but", "still", "just", "also", "already", "again", "make", "made", "get", "got", "want", "need", "please"]
+    return Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 2 && !common.contains($0) }.map { $0.prefix(5) })
+}
+
+struct Answer: Equatable { var question: String, text: String }
+
 /// A conversation, built up one JSONL line at a time.
 struct Transcript {
     /// Subagent files mark every line as a side conversation; in a main file such lines are skipped.
@@ -155,10 +172,38 @@ struct Transcript {
         return jobs
     }
 
+    /// The last message without its markup.
+    private var lines: [String] {
+        conclusion.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: ["#", "*", "-", " ", "`", "|"]).isEmpty }
+            .map { cleanPrompt($0.replacingOccurrences(of: #"[*`#]|^- |\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)) }
+    }
+
+    /// What the last message says about the questions of this turn, at most two.
+    /// shortcut: it compares words, so an answer in other words is missed. Asking Claude for a short answer would cost tokens.
+    var answers: [Answer] {
+        guard event.isOver else { return [] }
+        let asked = tasks.filter { isTask($0) && Order.read($0) == nil }, lines = lines
+        var answers: [Answer] = []
+        for question in asked where isQuestion(question) {
+            var best = (score: 0, text: "")
+            if asked.count == 1 { best.text = lines.first ?? "" } else {
+                // Between other work the answer can be anywhere: from the first sentence that is most about the question.
+                let words = keywords(question)
+                for line in lines {
+                    line.enumerateSubstrings(in: line.startIndex..., options: .bySentences) { sentence, range, _, _ in
+                        let score = keywords(sentence ?? "").intersection(words).count
+                        if score > best.score { best = (score, String(line[range.lowerBound...])) }
+                    }
+                }
+            }
+            if !best.text.isEmpty, !answers.contains(where: { $0.text == best.text }) { answers.append(Answer(question: question, text: best.text)) }
+        }
+        return answers.suffix(2)
+    }
+
     /// What came out of the last turn, in two lines.
     var summary: [String] {
-        let plain = conclusion.components(separatedBy: "\n").first { !$0.trimmingCharacters(in: ["#", "*", "-", " ", "`", "|"]).isEmpty } ?? ""
-        let first = cleanPrompt(plain.replacingOccurrences(of: #"[*`#]|^- |\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression))
+        let first = lines.first ?? ""
         let files = changed.prefix(3).joined(separator: ", ") + (changed.count > 3 ? " and \(changed.count - 3) more" : "")
         return (first.isEmpty ? [] : [shortened(first, to: 130)]) + (files.isEmpty ? [] : ["Changed: " + files])
     }
@@ -277,7 +322,7 @@ struct Transcript {
         noteTask(prompt)
         // Whatever was still in line is gone once the user can type at an empty prompt again.
         if !queued { queue = [] }
-        if event.isOver { (steps, changed) = (0, []) }
+        if event.isOver { (steps, changed, conclusion) = (0, [], "") }
         guard isTask(prompt) else { return }
         if event.isOver || event == .interrupted { (tasks, given) = ([], [prompt: stamp]) }
         tasks.append(prompt)

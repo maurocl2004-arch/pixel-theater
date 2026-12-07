@@ -33,6 +33,8 @@ struct Session {
     var isOver = false
     /// How many tools it used for this, and what came out of it once it is done.
     var steps = 0, summary: [String] = []
+    /// On the second board, until the next task.
+    var answers: [Answer] = []
     var items: [Keepsake] = []
     /// The name of the folder its transcript is in, and what the whole project used so far.
     var folder = ""
@@ -240,12 +242,12 @@ final class Scanner {
                 let folder = file.deletingLastPathComponent()
                 return offices.visit(folder.lastPathComponent, newestTask: t.newestTask, began: { began(folder, now: now) }, now: now)
             } ?? []
-            let asked = asked(live, since: last, now: now)
+            let asked = asked(live, since: last, now: now), answers = state == .done || state == .waiting ? t.answers : []
             return Session(id: live.sessionId, project: projectName(live.cwd), task: t.title ?? "New session",
                            state: state, detail: detail, since: last, tty: tty(of: live.pid),
                            hint: live.status != "busy" && (state == .cutoff || state == .stopped) ? continueHint : nil,
                            tasks: (state == .done ? [] : t.jobs) + helpers(agents, now: now), isOver: t.event.isOver && live.status != "busy",
-                           steps: t.steps, summary: state == .done ? t.summary : [], items: items, folder: file?.deletingLastPathComponent().lastPathComponent ?? "", prompt: asked.prompt,
+                           steps: t.steps, summary: state == .done ? t.summary.filter { line in !answers.contains { shortened($0.text, to: 130) == line } } : [], answers: answers, items: items, folder: file?.deletingLastPathComponent().lastPathComponent ?? "", prompt: asked.prompt,
                            question: asked.question ?? (state == .waiting && t.event == .ended(asksQuestion: true) && live.status != "waiting" ? t.question : nil))
         }
 
