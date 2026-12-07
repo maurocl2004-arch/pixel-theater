@@ -138,7 +138,14 @@ func isRunning(_ live: Live) -> Bool {
     return Double(info.pbi_start_tvsec) <= live.startedAt / 1000 + 5
 }
 
-func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
+/// Literal, because a quote with an accent on it is another letter to Swift, but still a quote to the shell.
+func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: #"'\''"#, options: .literal) + "'" }
+
+/// Nil when a name could type something else into Terminal: it is typed there, so a control character works like a key.
+func resumeCommand(folder: String, id: String) -> String? {
+    guard UUID(uuidString: id) != nil, !folder.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
+    return "cd \(shellQuote(folder)) && claude --resume \(id)"
+}
 
 /// `claude --resume` only finds a session from its own project folder, and the folder name on disk is
 /// that path with every symbol turned into "-". Claude may have moved into a subfolder since, so walk up.
@@ -249,8 +256,9 @@ final class Scanner {
             guard t.entrypoint == "cli", now.timeIntervalSince(t.at) < keepClosedFor, let cwd = t.cwd,
                   let (state, detail) = decide(t.event, status: nil, waitingFor: nil, alive: false, quiet: 0) else { return nil }
             let folder = projectFolder(cwd: cwd, storedIn: file.deletingLastPathComponent().lastPathComponent) ?? cwd
+            guard let command = resumeCommand(folder: folder, id: id) else { return nil }
             return Session(id: id, project: projectName(folder), task: t.title ?? "Untitled", state: state, detail: detail,
-                           since: t.at, resume: "cd \(shellQuote(folder)) && claude --resume \(id)", hint: resumeHint,
+                           since: t.at, resume: command, hint: resumeHint,
                            tasks: t.jobs, items: offices.items(file.deletingLastPathComponent().lastPathComponent),
                            folder: file.deletingLastPathComponent().lastPathComponent)
         }

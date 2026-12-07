@@ -168,4 +168,8 @@ func selfTest() {
     check((Thoughts.doing.values.flatMap { $0 } + Thoughts.about.flatMap(\.thoughts)).allSatisfy { $0.count <= 36 }, "every thought fits in the bubble")
     check(projectFolder(cwd: "/Users/me/my.app/src/ui", storedIn: "-Users-me-my-app") == "/Users/me/my.app", "resume starts in the project folder")
     check(shellQuote("/tmp/it's") == #"'/tmp/it'\''s'"#, "resume paths are quoted")
+    check(shellQuote("a'\u{301}; b").unicodeScalars.elementsEqual("'a'\\''\u{301}; b'".unicodeScalars), "an accent on a quote does not end the quotes")
+    let id = "0b9f2c1e-5a77-4c3d-9e21-7d0a4b6c8f10"
+    check(resumeCommand(folder: "/tmp/👩‍🍳 menu", id: id) == "cd '/tmp/👩‍🍳 menu' && claude --resume \(id)", "a session is resumed in its folder")
+    check(resumeCommand(folder: "/tmp", id: "x; ls") == nil && resumeCommand(folder: "/tmp", id: "--help") == nil && ["\n", "\u{3}", "\u{1b}", "\u{7f}"].allSatisfy { resumeCommand(folder: "/tmp/a\($0)b", id: id) == nil }, "a name that could type something else into Terminal is refused")
 }
