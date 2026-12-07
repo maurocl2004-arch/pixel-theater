@@ -1,85 +1,164 @@
+<div align="center">
+
+<img src="docs/icon.png" width="112" alt="">
+
 # Pixel Theater
 
-A small Mac window with a pixel-art office building: one office per Claude Code session running in Terminal. You see at a glance who is
-working, who needs you and who got cut off, and you can answer, resume and hand out tasks without leaving the window.
+**A tiny pixel-art office for every Claude Code session on your Mac.**
 
-![Three offices in one building: a team in a kitchen, a film set, and somebody who is stuck](docs/office.png)
+See who is working, who needs you and who got cut off. Answer, resume and hand out tasks in the same window.
+
+[Install](#install) · [What you see](#what-you-see) · [What you can do](#what-you-can-do) · [How it works](#how-it-works)
+
+</div>
+
+![Three offices in one building: a team at work in a kitchen, somebody stuck in a shop, and a finished project with a small theatre](docs/office.png)
+
+With four sessions open, every Terminal window looks the same. One has been waiting for your OK for ten minutes, another lost its
+connection, and you find out when you happen to look. Pixel Theater gives each session an office, so one look is enough.
 
 ## Install
 
-You need a Mac with Claude Code, used in the Terminal app, and Apple's command line tools (`xcode-select --install`). It was made
-and tested on macOS 26 with Claude Code 2.1. There is nothing else to install.
+You need a Mac with Claude Code, used in the Terminal app, and Apple's command line tools (`xcode-select --install`).
 
-    git clone https://github.com/maurocl2004-arch/pixel-theater.git
-    cd pixel-theater
-    ./start
+```sh
+git clone https://github.com/maurocl2004-arch/pixel-theater.git
+cd pixel-theater
+./start
+```
 
 That builds `Pixel Theater.app` in this folder and opens it. Drag the app to the Dock to start it from there; leave it in the folder.
+To look around first, `./start --demo` shows every state with made-up projects.
 
 The first time, macOS asks whether Pixel Theater may control Terminal. Allow it: everything you click or type needs it. After a
-rebuild macOS may ask again.
+rebuild macOS may ask again. It was made and tested on macOS 26 with Claude Code 2.1.
 
 ## What you see
 
-| Room | Meaning |
-| --- | --- |
-| Blue, typing | Working. The icon shows with what: a command, writing, reading, searching, the web, helpers |
-| Blue, dots in the bubble | Thinking |
-| Yellow, waving, red `!` | Waiting for you: permission, a question, or an open menu |
-| Orange, hands in the hair, paper everywhere | Stuck: mid-task, but nothing has happened for 5 minutes |
-| Dark, plug pulled out, orange tape | Cut off by the connection, the API or the Mac sleeping |
-| Grey, pause sign, orange tape | Stopped mid-task: you pressed Esc, or the Terminal was closed |
-| Red, fallen over | Failed: usage limit (with the reset time), login or billing |
-| Green | Done. After a minute the lead moves to the armchair |
+The colour of the office tells you how it is going.
 
-**The board** shows the tasks in at most three lines each, and how long ago you gave them. Hold the mouse on one to read all of
-it. Messages such as "yes" or "continue" are not tasks. With orange tape the unfinished tasks are orange with a ✕. When the
-session is done the board is empty.
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/status-working.png" alt="A blue office with a team typing around one table"><br><b>Working.</b> The icon shows with what: a command, writing, reading, searching, the web or helpers.</td>
+<td width="50%" valign="top"><img src="docs/status-thinking.png" alt="A blue office where somebody sits thinking, with dots in the bubble"><br><b>Thinking.</b> Dots in the bubble.</td>
+</tr>
+<tr>
+<td valign="top"><img src="docs/status-waiting.png" alt="A yellow office where somebody waves next to a red exclamation mark"><br><b>Needs you.</b> Permission, a question or an open menu.</td>
+<td valign="top"><img src="docs/status-stuck.png" alt="An orange office where somebody sits with their hands in their hair"><br><b>Stuck.</b> In the middle of a task, but nothing has happened for 5 minutes.</td>
+</tr>
+<tr>
+<td valign="top"><img src="docs/status-cutoff.png" alt="A dark office with the plug pulled out and orange tape in front"><br><b>Cut off.</b> By the connection, the API or the Mac sleeping.</td>
+<td valign="top"><img src="docs/status-stopped.png" alt="A grey office with a pause sign and orange tape in front"><br><b>Stopped.</b> You pressed Esc, or the Terminal was closed.</td>
+</tr>
+<tr>
+<td valign="top"><img src="docs/status-failed.png" alt="A red office where somebody lies on the floor"><br><b>Failed.</b> Usage limit (with the reset time), login or billing.</td>
+<td valign="top"><img src="docs/status-done.png" alt="A green office where somebody relaxes in the armchair"><br><b>Done.</b> After a minute the lead moves to the armchair.</td>
+</tr>
+</table>
 
-**The team.** With more than one task the room gets bigger and everybody sits around the same desk, one person per task: what you
-asked, what you added while it was busy, what is still in line, and running subagents. The colour in front of a task is the shirt
-of whoever does it. Claude Code does not record which of those tasks is finished, so everybody stays until the whole turn is done,
-or until you say that a task is.
+### One person per task
 
-**Progress.** "Step 14" counts the tools Claude used for this turn. There is no percentage, because Claude Code does not know one.
+<img src="docs/team.png" width="396" align="right" alt="Five people around one table, with their four tasks on the board above them">
 
-**The usage bar** shows how much of your plan's session and weekly limits is used, refreshed every five minutes.
+The board shows what you asked, what you added while it was busy, what is still in line, and running subagents. Everything on it has
+its own worker, and the colour in front of a task is the shirt of whoever does it.
 
-**Tokens.** Each room shows what its project used so far, and the title bar the total. That is what Claude wrote plus what was new
-for it to read. The conversation so far, which is sent again with every step, is left out because it would be nearly everything;
-hold the mouse on a room or on the total to see it. Counting starts with the transcripts that are on your Mac when you first open it.
+Below the office you see the step Claude is at and the tokens the project used. Bars at the top show how much of your plan's session
+and weekly limits is gone.
 
-**And for fun:**
+<br clear="both">
 
-- An office fits its project, going by the name: a film project gets a film set, a recipe app a kitchen, a game an arcade. There are
-  thirteen kinds, and every project has its own wallpaper, floor and curtains.
-- All offices are in one building, with corridors between them. For every new task somebody comes in from the street, climbs the stairs
-  and walks through the office door, which opens and closes. Stacked offices also have a lift.
-- Everybody has a name. They think about what they are doing, talk to each other and call other offices. These are fixed sentences in
-  the app, so they cost no tokens.
-- People get coffee, tea or water, the light follows the time of day, and a finished session gets confetti and a sound.
-- Over about five months the workers bring thirteen things along, from a plant and a clock to a skateboard and the office dog.
+<details>
+<summary><b>More about the board, the steps and the tokens</b></summary>
+
+- **The board** shows a task in at most three lines, and how long ago you gave it. Hold the mouse on one to read all of it. Messages
+  such as "yes" or "continue" are not tasks. With orange tape the unfinished tasks are orange with a ✕. When the session is done the
+  board is empty.
+- **The team** stays until the whole turn is done, or until you say that a task is. Claude Code does not record which of the tasks is
+  finished.
+- **Steps** count the tools Claude used for this turn. There is no percentage, because Claude Code does not know one.
+- **Tokens** are what Claude wrote plus what was new for it to read. The conversation so far, which is sent again with every step, is
+  left out because it would be nearly everything; hold the mouse on a room or on the total to see it. Counting starts with the
+  transcripts that are on your Mac when you first open the app.
+- **The usage bars** are refreshed every five minutes.
+
+</details>
 
 ## What you can do
 
-- **Answer a question.** Click one of the choices, or type your own answer and press Return. With several questions at once you
-  answer all of them in your own words.
-- **OK** answers a permission prompt with a one-time "Yes". The button only appears when the whole request fits in the window.
-- **Resume** continues a session that was cut off, in a new Terminal window if the old one was closed. Closed sessions stay for
-  24 hours or until you press Dismiss.
-- **Give a task** with the pencil in the title bar. It shows a text field in every running room.
-- **Drag a task** up or down on the board. Claude is told the new order, most important first.
-- **Click a task** for "Do this first", "Change this task", "It is done" and "Remove this task". Changing puts the text in a field
-  where you can edit it or add to it; Escape cancels. "It is done" only takes it off the board, Claude is not told.
-- **Click a room** to bring its Terminal tab to the front. In a finished room, clicking the office shows a short summary on the
-  board, and clicking the name opens the tab.
-- **The pin** in the title bar keeps the window on top of everything. Without it, it goes behind other windows like any other, and a
-  click on the Dock icon brings it back.
-- **Drag the window** anywhere, from any other spot. At the top or bottom edge the rooms stand in a row, at the sides they are stacked.
-- **Drag an edge or corner** to make everything bigger or smaller.
+### Answer with one click
 
-Claude reads messages about tasks at its next step, so a task it already started may still get done. Nothing is sent when you
-have something half-typed in that session, or when what is on its screen has changed.
+Click a choice, or type your own answer. A permission prompt gets an OK button.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/question.png" alt="A yellow office with a question and two choices below it"></td>
+<td width="50%" valign="top"><img src="docs/answered.png" alt="The same office in blue, back at work"></td>
+</tr>
+</table>
+
+### Pick up where the connection dropped
+
+Resume continues the session, in a new Terminal window if the old one was closed.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/cut.png" alt="A dark office with orange tape and a Resume button"></td>
+<td width="50%" valign="top"><img src="docs/resumed.png" alt="The same office with the lights on and everybody at work"></td>
+</tr>
+</table>
+
+### Run the office
+
+- **Give a task** with the pencil in the title bar.
+- **Drag a task** up or down on the board. Claude is told the new order, most important first.
+- **Click a task** to do it first, change it, mark it as done or remove it.
+- **Click a room** to bring its Terminal tab to the front.
+- **Put the window anywhere.** At the top or bottom of the screen the offices stand in a row, at the sides they are stacked. Drag an
+  edge to make everything bigger or smaller, and use the pin to keep it on top.
+
+<details>
+<summary><b>Good to know</b></summary>
+
+- With several questions at once you answer all of them in your own words.
+- OK gives a one-time "Yes". The button only appears when the whole request fits in the window.
+- Closed sessions that were cut off stay for 24 hours, or until you press Dismiss.
+- "It is done" only takes a task off the board; Claude is not told. When you change a task, Escape cancels.
+- In a finished room, clicking the office shows a short summary on the board, and clicking the name opens the tab.
+- Without the pin the window goes behind other windows like any other, and a click on the Dock icon brings it back.
+- Claude reads messages about tasks at its next step, so a task it already started may still get done.
+- Nothing is sent when you have something half-typed in that session, or when what is on its screen has changed.
+
+</details>
+
+## It is also just fun to watch
+
+<img src="docs/stairs.gif" width="320" align="right" alt="A new worker comes in from the street, climbs the stairs and walks through the office door">
+
+**New task, new worker.** Somebody comes in from the street, climbs the stairs and walks through the office door.
+
+**They have names and opinions.** They think out loud, talk to each other and call other offices. These are fixed sentences in the
+app, so they cost no tokens.
+
+**The office lives.** People get coffee, tea or water, the light follows the time of day, and a finished session gets confetti and a
+sound.
+
+**It fills up.** Over about five months the workers bring thirteen things along, from a plant and a clock to a skateboard and the
+office dog.
+
+<br clear="both">
+
+### Every project gets its own kind of office
+
+The name of the project decides: a film project gets a film set, a recipe app a kitchen, a game an arcade.
+
+![Twelve kinds of offices, among them a film set, a stage, a kitchen, a photo studio, an arcade and a server room with a robot](docs/offices.png)
+
+<details>
+<summary><b>The whole building at night</b></summary>
+<br>
+<p align="center"><img src="docs/night.png" width="480" alt="Three stacked offices at night, with a staircase and a lift on every floor"></p>
+</details>
 
 ## How it works
 
@@ -87,16 +166,19 @@ It is a plain Swift app without dependencies. It reads `~/.claude/sessions` (whi
 `~/.claude/projects` (the transcripts), and changes no Claude Code setting. It controls Terminal to switch tabs, to read open
 questions, and to type what you click or write.
 
-Pixel Theater itself sends nothing over the internet. For the usage bar it runs `claude -p "/usage"`, with which Claude Code asks
-Anthropic for your limits. That costs no tokens.
+**Your work stays on your Mac.** Pixel Theater itself sends nothing over the internet. For the usage bars it runs
+`claude -p "/usage"`, with which Claude Code asks Anthropic for your limits. That costs no tokens.
 
 The status files and the layout of the questions are not documented features of Claude Code, so an update could break parts of this.
 
-    ./start --list   what it sees right now and the tokens per project, as text
-    ./start --demo   every state at once
-    ./start --test   checks the logic
-    ./start --stop   closes the window
+| Command | What it does |
+| --- | --- |
+| `./start` | Builds the app if needed and opens it |
+| `./start --demo` | Shows every state at once, with made-up projects |
+| `./start --list` | Prints what it sees right now and the tokens per project |
+| `./start --test` | Checks the logic |
+| `./start --stop` | Closes the window |
 
 ## License
 
-[MIT](LICENSE). This is a hobby project, not made or endorsed by Anthropic.
+[MIT](LICENSE). This is a hobby project, not made or endorsed by Anthropic. The projects in the pictures are made up.
