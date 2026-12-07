@@ -34,6 +34,13 @@ enum Talk {
         .design: [("Bigger logo, @b?", "Again?"), ("Is this blue, @b?", "It is called ocean, @a")],
     ]
 
+    /// `@a` asks, `@b` says what day it is, and `@a` does not take it well. Sunday is day 1, as in Calendar.
+    static func weekend(day: Int = Calendar.current.component(.weekday, from: Date()), seed: Int) -> [String] {
+        let name = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][day - 1], isWeekend = day == 1 || day == 7
+        let outbursts = isWeekend ? ["Then why am I here?!", "And I am at WORK?!"] : ["NOOO!", "ONLY \(name.uppercased())?!", "Who made this week?!", "I want a new calendar!"]
+        return ["Is it weekend yet, @b?", isWeekend ? "It is \(name), @a" : "It is only \(name), @a", outbursts[seed % outbursts.count]]
+    }
+
     /// From one office to another.
     static let hello = ["Hi @b, how is it going?", "@b! All good over there?", "Hey @b, still busy?", "@b, can you hear me?"]
     static func reply(_ state: State) -> [String]? {

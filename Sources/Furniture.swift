@@ -230,8 +230,11 @@ extension Scene {
         for (x, y, c) in [(157, 21, 0xE5484D), (160, 20, 0xFFD23F), (162, 22, 0xE88AB8)] as [(Int, Int, UInt32)] { rect(x, w + y, 2, 2, c); dot(x, w + y + 2, 0x3F8A4C) }
     }
 
-    mutating func armchair(_ decor: Decor, _ look: Int?, _ drink: Drink?, _ frame: Int) {
+    mutating func armchair(_ decor: Decor, _ look: Int?, _ drink: Drink?, _ frame: Int, mad: Int?) {
         let w = wall + 36, left = Floor.armchair.x - 77
+        func sit(_ look: Int) {
+            if let mad { fury(look, Floor.armchair.x, w - 5, frame, beat: mad, body: Art.torsoWithoutArms) } else { person(Art.front, Art.torso, look, shirt: look / 60, Floor.armchair.x, w - 5) }
+        }
         shadow(left + 74, w + 15, 19, 4)
         if decor.theme.hasCanvasChair {
             // A director's chair.
@@ -240,7 +243,7 @@ extension Scene {
             block(left + 76, w - 2, 14, 6, 0x23232B)
             rect(left + 79, w, 8, 1, 0xF2EFE4)
             rect(left + 80, w + 2, 6, 1, 0xF2EFE4)
-            if let look { person(Art.front, Art.torso, look, shirt: look / 60, Floor.armchair.x, w - 5) }
+            if let look { sit(look) }
             block(left + 76, w + 9, 14, 2, 0x23232B)
             for x in [74, 89] { block(left + x, w + 4, 3, 1, 0xD3A468) }
         } else {
@@ -248,7 +251,7 @@ extension Scene {
             block(left + 76, w - 1, 14, 9, cloth)
             rect(left + 77, w - 1, 12, 1, Scene.lighter(cloth, 0.25))
             for x in [80, 85] { dot(left + x, w + 3, Scene.shade(cloth, 0.6)) }
-            if let look { person(Art.front, Art.torso, look, shirt: look / 60, Floor.armchair.x, w - 5) }
+            if let look { sit(look) }
             block(left + 77, w + 9, 12, 6, Scene.lighter(cloth, 0.1))
             rect(left + 77, w + 9, 12, 1, Scene.lighter(cloth, 0.35))
             rect(left + 77, w + 13, 12, 2, Scene.shade(cloth, 0.8))

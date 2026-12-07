@@ -18,7 +18,7 @@ enum Thoughts {
         "box": ["You will love what's in here", "Heavier than it looks!", "This room needs a little something"],
         "line": ["Almost my turn!", "I'm next, I'm next", "Nice queue we have here"],
         "stuck": ["Why does this not work?!", "It worked a minute ago", "Come on, say something", "Nothing. Nothing at all", "Did I break it?", "I need a coffee. Or three"],
-        "rest": ["Done! Who's next?", "Five more minutes...", "I could get used to this", "Feet up, job done", "Is it weekend yet?"],
+        "rest": ["Done! Who's next?", "Five more minutes...", "I could get used to this", "Feet up, job done"],
     ]
 
     /// By a word in the task.

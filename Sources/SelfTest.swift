@@ -141,6 +141,12 @@ func selfTest() {
     check(Theme.of("notes", title: "Plan the trip") == .travel && Theme.of("short-film", title: "Plan the trip") == .film, "the name of a project comes before the title")
     let said = (Talk.team + Talk.themed.values.flatMap { $0 }).flatMap { [$0.0, $0.1] } + Talk.hello + ([.typing, .thinking, .waiting, .stuck, .done] as [State]).flatMap { Talk.reply($0)! }
     check(said.allSatisfy { Talk.fill($0, "Noor", "Finn").count <= 36 } && Talk.names.allSatisfy { $0.count <= 4 && $0.uppercased().allSatisfy { Art.letters[$0] != nil } }, "names and talk fit")
+    let week = (1...7).flatMap { day in (0..<4).map { Talk.weekend(day: day, seed: $0).map { Talk.fill($0, "Noor", "Finn") } } }
+    check(week.joined().allSatisfy { $0.count <= 36 } && week[4][1] == "It is only Monday, Noor" && week[24][1] == "It is Saturday, Noor", "whoever asks for the weekend hears what day it is")
+    var resting = Crew()
+    resting.update(team: [], items: [], resting: 0, frame: 1)
+    let tantrums = stride(from: 2, to: 3000, by: 10).map { frame in (resting.lead(frame, look: 1), Scene(state: .done, look: 1, frame: frame, hour: 12, crew: resting, items: [], screen: [], thought: (nil, 90, true), mad: 10).bubble) }
+    check(tantrums.contains { $0.0.step != nil } && tantrums.contains { $0.0.inArmchair } && tantrums.allSatisfy { $0.1.map { $0.x + $0.width < Scene.width } == true }, "a tantrum fits in the office, also on the way to the coffee")
     check(Set(crew.workers.map(\.name)).count == crew.workers.count, "nobody in a room has the same name")
     var newcomers = Crew()
     newcomers.update(team: [], items: [], frame: 1)

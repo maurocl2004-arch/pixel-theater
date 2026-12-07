@@ -158,10 +158,10 @@ struct Scene {
     }
 
     /// `doing` is what the lead uses, `party` the frames since something got done, `thought` whose thought it is (a seat, or nil
-    /// for the lead) and how wide its text. `decor` is the style of the office.
+    /// for the lead) and how wide its text. `decor` is the style of the office, `mad` the frames since the lead lost it.
     init(state: State, look: Int, frame: Int, hour: Int, crew: Crew, items: [Item], screen: [ScreenLine],
          doing: String? = nil, party: Int? = nil, thought: (seat: Int?, width: Int, aloud: Bool)? = nil, decor: Decor = Decor(0), name: String = "",
-         rows: Int = Scene.boardRows, doors: (left: Int?, right: Int) = (nil, 0), guest: Person? = nil) {
+         rows: Int = Scene.boardRows, doors: (left: Int?, right: Int) = (nil, 0), guest: Person? = nil, mad: Int? = nil) {
         let tick = frame / 2, blink = tick % 4 < 2
         let taped = state == .cutoff || state == .stopped
         let high = max(rows, screen.reduce(0) { $0 + $1.rows }) * Scene.row + 12 + Scene.strip
@@ -202,8 +202,8 @@ struct Scene {
         if visible.contains(.lamp) { lamp(37, wall + 17) }
 
         let x = 18, y = wall + 16
-        armchair(decor, rest.inArmchair ? look : nil, rest.cup, frame)
-        lead(state, look, x, y, frame: frame, rest: rest, party: party, jump: jump)
+        armchair(decor, rest.inArmchair ? look : nil, rest.cup, frame, mad: mad)
+        lead(state, look, x, y, frame: frame, rest: rest, party: party, jump: jump, mad: mad)
         if let step = rest.step, step.at.y >= 26 { walker(look, shirt: look / 60, step, frame) }
         for worker in crew.workers where worker.sits && worker.seat % 2 == 1 {
             chairBack(Floor.seat(worker.seat).x, person: seated.first { $0.seat == worker.seat }, jump: jump)
@@ -247,7 +247,7 @@ struct Scene {
                     head = step.map { Spot(x: $0.at.x, y: $0.at.y - 21) } ?? (worker.sits ? Spot(x: Floor.seat(seat).x, y: seat % 2 == 0 ? 11 : 36) : Spot(x: Floor.standing(seat).x, y: Floor.aisle - 21))
                 }
             } else if let step = rest.step { head = Spot(x: step.at.x, y: step.at.y - 21) } else { head = rest.inArmchair ? Spot(x: Floor.armchair.x, y: 31) : Spot(x: x, y: y - wall) }
-            if let head { think(head, thought.width, besideSign: thought.seat == nil && state != .done, aloud: thought.aloud) }
+            if let head { think(head, thought.width, besideSign: thought.seat == nil && (state != .done || mad != nil && rest.step == nil), aloud: thought.aloud) }
         }
         if let party { confetti(party) }
     }
@@ -414,7 +414,7 @@ struct Scene {
         for seam in [x + 4, x + 7] { rect(seam, wall + 49, 1, 4, 0x2E3344) }
     }
 
-    private mutating func lead(_ state: State, _ look: Int, _ x: Int, _ y: Int, frame: Int, rest: Rest, party: Int?, jump: Int) {
+    private mutating func lead(_ state: State, _ look: Int, _ x: Int, _ y: Int, frame: Int, rest: Rest, party: Int?, jump: Int, mad: Int?) {
         let colors = Scene.colors(look, shirt: look / 60), sleeve = colors["D"]!, skin = colors["S"]!
         let blink = frame / 2 % 4 < 2
         shadow(x - 2, y + 22, 13, 2)
@@ -434,11 +434,12 @@ struct Scene {
             return
         }
 
+        if let mad { return despair(look, x, y, frame, beat: mad) }
         switch state {
         case .failed:
             person(Art.front, Art.torso + Art.legs, look, shirt: look / 60, 6, wall + 47, lying: true)
         case .stuck:
-            despair(look, x, y, frame)
+            despair(look, x, y, frame, beat: frame % 64)
         case .waiting:
             block(x + (blink ? 11 : 12), y + 1, 2, 3, skin)
             block(x + 11, y + 5, 2, 6, sleeve)
@@ -469,13 +470,20 @@ struct Scene {
     }
 
     /// Nothing works: both hands in the hair, and paper everywhere.
-    private mutating func despair(_ look: Int, _ x: Int, _ y: Int, _ frame: Int) {
-        let colors = Scene.colors(look, shirt: look / 60), skin = colors["S"]!, sleeve = colors["T"]!, beat = frame % 64
+    private mutating func despair(_ look: Int, _ x: Int, _ y: Int, _ frame: Int, beat: Int) {
+        for (dx, dy) in [(9, 3), (15, 7), (4, 8), (19, 2)] { paper(x + dx, y + 22 + dy) }
+        fury(look, x, y + 3, frame, beat: beat, body: Art.torsoWithoutArms + Art.shortLegs)
+        // Another page that did not work out.
+        if beat < 16 { paper(x + 12 + beat, y + 9 - beat * (12 - beat) / 5) }
+    }
+
+    /// Both hands in the hair, the face red, and steam.
+
+    mutating func fury(_ look: Int, _ x: Int, _ top: Int, _ frame: Int, beat: Int, body: [String]) {
+        let colors = Scene.colors(look, shirt: look / 60), skin = colors["S"]!, sleeve = colors["T"]!
         // Shakes the head for a while, then just sits there for a moment.
-        let shaking = beat < 40, turn = shaking ? [0, 1, 0, -1][frame / 2 % 4] : 0, head = y + 3 + (shaking ? 0 : 1), x0 = x
-        let floor = y + 22
-        for (dx, dy) in [(9, 3), (15, 7), (4, 8), (19, 2)] { paper(x0 + dx, floor + dy) }
-        person(Art.front, Art.torsoWithoutArms + Art.shortLegs, look, shirt: look / 60, x + turn, head, changed: ["E": skin, "W": skin, "e": skin, "M": 0x5A1E28, "R": Scene.mix(skin, 0xE03A2F, 0.5)])
+        let shaking = beat < 40, turn = shaking ? [0, 1, 0, -1][frame / 2 % 4] : 0, head = top + (shaking ? 0 : 1)
+        person(Art.front, body, look, shirt: look / 60, x + turn, head, changed: ["E": skin, "W": skin, "e": skin, "M": 0x5A1E28, "R": Scene.mix(skin, 0xE03A2F, 0.5)])
         let x = x + turn
         // Eyes squeezed shut, teeth together.
         for (i, j) in [(3, 3), (4, 4), (3, 5), (8, 3), (7, 4), (8, 5)] { dot(x + i, head + j, Scene.line) }
@@ -498,8 +506,6 @@ struct Scene {
             rect(x + 13, head - 2 + beat % 8 / 2, 1, 2, 0x66B8FF)
         }
         sprite(frame / 4 % 2 == 0 ? Art.scribble : Art.scribble.reversed(), x + 2, head - 9, ["#": Scene.line], outlined: false)
-        // Another page that did not work out.
-        if beat < 16 { paper(x0 + 12 + beat, head + 6 - beat * (12 - beat) / 5) }
     }
 
     private mutating func paper(_ x: Int, _ y: Int) {

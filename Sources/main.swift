@@ -138,7 +138,9 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
     private var party: Int?
     private var thought: (slot: Int, seat: Int?, text: String, aloud: Bool)?
     /// What the lead says to somebody in another office.
-    private var call: (text: String, until: Int)?
+    private var call: (text: String, until: Int, mad: Bool)?
+    /// How many frames ago the lead lost it.
+    private var mad: Int?
     private var pressed: NSEvent?
     /// The task being dragged, and where on it the pointer is.
     private var dragged: (line: Int, offset: CGFloat)?
@@ -265,7 +267,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         think(frame)
         let picture = Scene(state: session.state, look: stableHash(session.id), frame: frame, hour: Calendar.current.component(.hour, from: Date()), crew: crew,
                             items: session.items.map(\.item), screen: scene.lines, doing: session.detail, party: party.map { frame - $0 },
-                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text), $0.aloud) }, decor: Decor(stableHash(session.project), theme), name: leadName, rows: rows, doors: doors, guest: guest)
+                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text), $0.aloud) }, decor: Decor(stableHash(session.project), theme), name: leadName, rows: rows, doors: doors, guest: guest, mad: mad)
         scene.picture = picture
         scene.show(thought?.text, at: picture.bubble)
     }
@@ -300,17 +302,29 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
     var doors: (left: Int?, right: Int) = (nil, 0)
     var guest: Person?
     var canTalk: Bool { party == nil && Talk.reply(session.state) != nil }
-    func say(_ text: String) { call = (text, frameNumber + 42) }
+    func say(_ text: String, mad: Bool = false) { call = (text, frameNumber + 42, mad) }
 
     /// Every eleven seconds somebody thinks something for six, preferably somebody on their feet. In a team every other time is a chat.
     private func think(_ frame: Int) {
-        if let call, frame < call.until, canTalk { return thought = (-1, nil, call.text, true) }
+        mad = nil
+        if let call, frame < call.until, canTalk {
+            if call.mad { mad = frame + 42 - call.until }
+            return thought = (-1, nil, call.text, true)
+        }
         let t = frame + look % 90, slot = t / 90, part = t % 90
         guard frame > 0, canTalk, session.state != .waiting else { return thought = nil }
         let team = crew.workers.filter { $0.arrived <= frame } // not those on the stairs
         if slot % 2 == 1, !team.isEmpty, session.state != .stuck {
             let seed = stableHash("\(slot) talk \(session.id)"), people = [(seat: nil as Int?, name: leadName)] + team.map { ($0.seat, $0.name) }
-            let a = people[seed % people.count], b = people[(seed + 1) % people.count], lines = (Talk.themed[theme] ?? []) + Talk.team, line = lines[seed / 5 % lines.count]
+            let a = people[seed % people.count], b = people[(seed + 1) % people.count], lines = (Talk.themed[theme] ?? []) + Talk.team, pick = seed / 5 % (lines.count + 1)
+            if pick == lines.count {
+                // The lead asks, gets an answer and explodes.
+                let b = team[seed % team.count], turn = part / 30
+                guard part % 30 < 28 else { return thought = nil }
+                if turn == 2 { mad = part - 60 }
+                return thought = (slot, turn == 1 ? b.seat : nil, Talk.fill(Talk.weekend(seed: seed / 7)[turn], leadName, b.name), true)
+            }
+            let line = lines[pick]
             thought = part < 40 ? (slot, a.seat, Talk.fill(line.0, a.name, b.name), true) : (44..<84).contains(part) ? (slot, b.seat, Talk.fill(line.1, a.name, b.name), true) : nil
             return
         }
@@ -1029,7 +1043,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         drawRooms()
     }
 
-    /// Every half a minute one office asks another how it is going.
+    /// Every half a minute one office asks another how it is going, or whether it is weekend yet.
     private func chat() {
         let part = frameNumber % 240, seed = stableHash("call \(frameNumber / 240)")
         if part == 100 {
@@ -1037,13 +1051,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard able.count > 1 else { return call = nil }
             let first = seed % able.count
             call = (able[first], able[(first + 1 + seed / 7 % (able.count - 1)) % able.count])
-            if let (a, b) = call { a.say(Talk.fill(Talk.hello[seed / 3 % Talk.hello.count], a.leadName, b.leadName)) }
-        } else if part == 146, let (a, b) = call, let replies = Talk.reply(b.session.state) {
-            b.say(Talk.fill(replies[seed / 11 % replies.count], a.leadName, b.leadName))
+            guard let (a, b) = call else { return }
+            // Not somebody who needs you or is stuck: that has to stay easy to see.
+            weekend = seed / 13 % 8 == 0 && [.typing, .thinking, .done].contains(a.session.state) ? Talk.weekend(seed: seed / 17) : nil
+            a.say(Talk.fill(weekend?[0] ?? Talk.hello[seed / 3 % Talk.hello.count], a.leadName, b.leadName))
+        } else if part == 146, let (a, b) = call {
+            guard b.canTalk, let replies = Talk.reply(b.session.state) else { return call = nil }
+            b.say(Talk.fill(weekend?[1] ?? replies[seed / 11 % replies.count], a.leadName, b.leadName))
+        } else if part == 192, let (a, _) = call {
+            if let weekend, [.typing, .thinking, .done].contains(a.session.state) { a.say(weekend[2], mad: true) }
             call = nil
         }
     }
-    private var call: (from: RoomView, to: RoomView)?
+    private var call: (from: RoomView, to: RoomView)?, weekend: [String]?
 
     private func drawRooms() {
         let all = rooms.arrangedSubviews.compactMap { $0 as? RoomView }, traffic = page.traffic(frameNumber, entering: all.map(\.entering))
