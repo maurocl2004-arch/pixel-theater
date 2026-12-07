@@ -8,7 +8,7 @@
 
 See who is working, who needs you and who got cut off. Answer, resume and hand out tasks in the same window.
 
-[Install](#install) · [What you see](#what-you-see) · [What you can do](#what-you-can-do) · [How it works](#how-it-works)
+[Install](#install) · [What you see](#what-you-see) · [What you can do](#what-you-can-do) · [How it works](#how-it-works) · [Donate](#buy-the-office-a-coffee)
 
 </div>
 
@@ -178,6 +178,12 @@ The status files and the layout of the questions are not documented features of 
 | `./start --list` | Prints what it sees right now and the tokens per project |
 | `./start --test` | Checks the logic |
 | `./start --stop` | Closes the window |
+
+## Buy the office a coffee
+
+Pixel Theater is free and stays free. If it saves you time or makes you smile, you can buy the team a coffee.
+
+<a href="https://ko-fi.com/mauroclaessens"><img src="https://storage.ko-fi.com/cdn/kofi3.png?v=3" height="40" alt="Buy me a coffee at ko-fi.com"></a>
 
 ## License
 
