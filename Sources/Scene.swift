@@ -165,8 +165,8 @@ struct Scene {
         px = [UInt32](repeating: 0xB47B4B, count: (width + 2 * Scene.side) * (Scene.ceiling + height + below))
     }
 
-    /// `doing` is what the lead uses, `party` the frames since something got done, `thought` whose thought it is (a seat, or nil
-    /// for the lead) and how wide its text. `decor` is the style of the office, `mad` the frames since the lead lost it.
+    /// `doing` is what the lead uses, `party` the frames since something got done, `thought` whose thought it is (a seat, `Talk.guest`,
+    /// or nil for the lead) and how wide its text. `decor` is the style of the office, `mad` the frames since the lead lost it.
     init(state: State, look: Int, frame: Int, hour: Int, crew: Crew, items: [Item], screen: [ScreenLine],
          doing: String? = nil, party: Int? = nil, thought: (seat: Int?, width: Int, aloud: Bool)? = nil, decor: Decor = Decor(0), name: String = "",
          rows: Int = Scene.boardRows, doors: (left: Int?, right: Int) = (nil, 0), guest: Person? = nil, mad: Int? = nil) {
@@ -196,16 +196,16 @@ struct Scene {
         let rest = crew.lead(frame, look: look)
         if let step = rest.step, step.at.y < 26 { walker(look, shirt: look / 60, step, frame) }
         if let guest { walker(guest.look, shirt: guest.shirt, guest.step, frame) }
-        for case let (worker, step?) in walkers where step.at.y < 26 { walker(worker.look, shirt: worker.seat, step, frame) }
+        for case let (worker, step?) in walkers where step.at.y < 26 { walker(worker.look, shirt: worker.seat, step, frame, job: worker.job) }
         for (worker, step) in walkers where step == nil && !worker.sits {
             walker(worker.look, shirt: worker.seat, Step(at: Floor.standing(worker.seat), dy: 1), 0)
             block(Floor.standing(worker.seat).x + 8, wall + 10, 2, 2, Scene.white)
         }
         let seated = walkers.filter { $0.0.sits && $0.1 == nil }.map(\.0)
-        for worker in seated where worker.seat % 2 == 0 { person(Art.front, Art.torso, worker.look, shirt: worker.seat, Floor.seat(worker.seat).x, wall + 11 - jump) }
+        for worker in seated where worker.seat % 2 == 0 { person(Art.front, Art.torso, worker.look, shirt: worker.seat, Floor.seat(worker.seat).x, wall + 11 - jump, worn: worker.job.map { Art.worn[$0]!.front }) }
         table(34, 25, 132, 13)
         tableThings()
-        for worker in crew.workers where worker.sits { laptop(worker.seat, on: busy, typing: seated.contains { $0.seat == worker.seat }, frame) }
+        for worker in crew.workers where worker.sits { laptop(worker.seat, on: busy && worker.task != nil, typing: seated.contains { $0.seat == worker.seat }, frame) }
         for (worker, place) in zip(crew.workers, places) { if let drink = place.cup { cup(drink, Floor.seat(worker.seat).x + 12, wall + (worker.seat % 2 == 0 ? 24 : 30), tick) } }
         if visible.contains(.lamp) { lamp(37, wall + 17) }
 
@@ -216,7 +216,7 @@ struct Scene {
         for worker in crew.workers where worker.sits && worker.seat % 2 == 1 {
             chairBack(Floor.seat(worker.seat).x, person: seated.first { $0.seat == worker.seat }, jump: jump)
         }
-        for case let (worker, step?) in walkers where step.at.y >= 26 { walker(worker.look, shirt: worker.seat, step, frame) }
+        for case let (worker, step?) in walkers where step.at.y >= 26 { walker(worker.look, shirt: worker.seat, step, frame, job: worker.job) }
         if frame > 0, let step = crew.courier?.step(frame, y: Floor.aisle) { walker(look / 3 + 11, shirt: 4, step, frame) }
 
         if busy || state == .done { light(daylight) }
@@ -232,7 +232,7 @@ struct Scene {
         shell(Scene.wall(state), lit: daylight == .night && (busy || state == .done) ? 0.75 : 1, lamps: [(24, 28), (76, 28), (128, 28)], doors: doors, beyond: (0xE9DFC8, 0xE9DFC8))
         // Whoever is in a doorway is seen through it.
         if doors.right > 0 {
-            for case let (worker, step?) in walkers where step.at.x > Scene.width - 12 { only(Scene.width..<Scene.width + 6) { $0.walker(worker.look, shirt: worker.seat, step, frame) } }
+            for case let (worker, step?) in walkers where step.at.x > Scene.width - 12 { only(Scene.width..<Scene.width + 6) { $0.walker(worker.look, shirt: worker.seat, step, frame, job: worker.job) } }
             if let step = crew.courier?.step(frame, y: Floor.aisle), step.at.x > Scene.width - 12 { only(Scene.width..<Scene.width + 6) { $0.walker(look / 3 + 11, shirt: 4, step, frame) } }
         }
         if let guest, guest.step.at.x < 0 { only(-6..<0) { $0.walker(guest.look, shirt: guest.shirt, guest.step, frame) } }
@@ -242,7 +242,7 @@ struct Scene {
         }
         if state == .cutoff { pulledPlug(150, wall + 43, spark: blink) }
         for (worker, step) in walkers where worker.sits && step == nil && busy {
-            if let doing = worker.task.doing { icon(doing, Floor.seat(worker.seat).x, wall + (worker.seat % 2 == 0 ? -13 : 20)) }
+            if let doing = worker.task?.doing { icon(doing, Floor.seat(worker.seat).x, wall + (worker.seat % 2 == 0 ? -13 : 20)) }
         }
         if party == nil {
             if let doing, state == .typing { icon(doing, x + 15, y - 8) } else { sign(state, x + 15, y - 8, tick) }
@@ -250,11 +250,11 @@ struct Scene {
 
         if let thought {
             var head: Spot?
-            if let seat = thought.seat {
+            if thought.seat == Talk.guest { head = guest.map { Spot(x: $0.step.at.x, y: $0.step.at.y - 21) } } else if let seat = thought.seat {
                 if let (worker, step) = walkers.first(where: { $0.0.seat == seat }) {
                     head = step.map { Spot(x: $0.at.x, y: $0.at.y - 21) } ?? (worker.sits ? Spot(x: Floor.seat(seat).x, y: seat % 2 == 0 ? 11 : 36) : Spot(x: Floor.standing(seat).x, y: Floor.aisle - 21))
                 }
-            } else if let step = rest.step { head = Spot(x: step.at.x, y: step.at.y - 21) } else { head = rest.inArmchair ? Spot(x: Floor.armchair.x, y: 31) : Spot(x: x, y: y - wall) }
+            } else if let step = rest.step { head = Spot(x: step.at.x, y: step.at.y - 21) } else { head = rest.inArmchair ? Spot(x: Floor.armchair.x, y: 31) : Spot(x: x, y: y - wall - (guest == nil ? 0 : 14)) } // above the guest
             if let head { think(head, thought.width, besideSign: thought.seat == nil && (state != .done || mad != nil && rest.step == nil), aloud: thought.aloud) }
         }
         if let party { confetti(party) }
@@ -388,9 +388,14 @@ struct Scene {
     }
 
     mutating func person(_ heads: [[String]], _ body: [String], _ look: Int, shirt: Int, _ x: Int, _ y: Int,
-                                 fromBehind: Bool = false, flipped: Bool = false, lying: Bool = false, changed: [Character: UInt32] = [:]) {
+                                 fromBehind: Bool = false, flipped: Bool = false, lying: Bool = false, changed: [Character: UInt32] = [:], worn: [String]? = nil) {
         var colors = Scene.colors(look, shirt: shirt).merging(changed) { $1 }
-        let skin = colors["S"], head = heads[look / 20 % heads.count], hair = head.count - 9
+        let skin = colors["S"], hair = heads[0].count - 9
+        var head = heads[look / 20 % heads.count]
+        if let worn {
+            head = zip(head, worn).map { String(zip($0, $1).map { $1 == "." ? $0 : $1 }) }
+            colors.merge(Art.wornColors) { $1 }
+        }
         if fromBehind {
             for (key, tone) in zip("SEWeMRsCN", "HHHkHHkTT") as Zip2Sequence<String, String> { colors[key] = colors[tone] }
         }
@@ -399,12 +404,12 @@ struct Scene {
         sprite(head + body, lying ? x - hair : x, lying ? y : y - hair, colors, flipped: flipped, lying: lying)
     }
 
-    mutating func walker(_ look: Int, shirt: Int, _ step: Step, _ frame: Int) {
+    mutating func walker(_ look: Int, shirt: Int, _ step: Step, _ frame: Int, job: Job? = nil) {
         let moves = step.dx != 0 || (step.dy != 0 && frame > 0), top = wall + step.at.y - 21
         shadow(step.at.x + 1, wall + step.at.y, 10, 2)
         let legs = moves && frame / 2 % 2 == 0 ? Art.legsTogether : Art.legs
         person(step.dx == 0 ? Art.front : Art.side, Art.torso + legs, look, shirt: shirt, step.at.x, top,
-               fromBehind: step.dx == 0 && step.dy <= 0, flipped: step.dx < 0)
+               fromBehind: step.dx == 0 && step.dy <= 0, flipped: step.dx < 0, worn: job.map { step.dx == 0 ? Art.worn[$0]!.front : Art.worn[$0]!.side })
         if let drink = step.cup { cup(drink, step.at.x + (step.dx < 0 ? 0 : 9), top + 12, frame / 2) }
         guard step.carries else { return }
         block(step.at.x + (step.dx < 0 ? -2 : 4), top + 9, 9, 7, 0xC9974F)
@@ -579,6 +584,19 @@ enum Art {
         ["..HhHk......", "..HHHk......", "..HHhhHHHk..", ".HhhhHHHHHk.", ".HhHHHHHHHk.", ".HHHkSkSSS..", ".kHSSSeSSe..", "..HSSWESWE.."] + cheek,
         ["............", "...HHhhHH...", "..HHhhHHHk..", "..HhhHHHHk..", "..HHHHHHHk..", "..HHkSSSSS..", "..HSSSeSSe..", "..HSSWESWE..", "..kHkSSSSS..", "..kHHkkMM...", "...kHHHHk..."],
     ]
+    /// What the staff wears on top of that: headphones, a beret, a helmet and a visor. A dot leaves the head as it is, a space takes hair away.
+    static let worn: [Job: (front: [String], side: [String])] = {
+        let none = [String](repeating: "............", count: 6)
+        let beret = ["     4      ", "  43333333  ", " 4433333333 ", "443333333335", ".5333333355."] + none
+        let helmet = ["    7666    ", "  77666668  ", " 7766666668 ", " 7666666668 ", "888888888888"] + none
+        return [
+            .coder: (["..11111111..", ".1........1.", "1..........1", "1..........1", "1..........1", "22........22", "22........22", "22........22"] + none.prefix(3),
+                     ["....111.....", "....11......", "....11......", "....11......", "....11......", "...2222.....", "...2222.....", "...2222....."] + none.prefix(3)),
+            .designer: (beret, beret), .tester: (helmet, helmet),
+            .writer: (none.prefix(4) + [".9999999999.", "000000000000"] + none.prefix(5), none.prefix(4) + [".9999999999.", "......000000"] + none.prefix(5)),
+        ]
+    }()
+    static let wornColors: [Character: UInt32] = ["1": 0xE4E7EE, "2": 0x2FC6A8, "3": 0xD8344F, "4": 0xF06A7E, "5": 0xA02038, "6": 0xFFC928, "7": 0xFFE68A, "8": 0xD8960F, "9": 0xF7F4EC, "0": 0x45C46B]
     static let torso = ["..LTTCCTTT..", ".LTTTCCTTTD.", ".TDLTNNTTDD.", ".TDLTNNTTDD.", ".ADTTNNTTDA.", "..TTTNNTTD..", "..DDDDDDDD.."]
     static let torsoWithoutArms = ["..LTTCCTTT..", "..LTTCCTTD..", "..LTTNNTTD..", "..LTTNNTTD..", "..TTTNNTTD..", "..TTTNNTTD..", "..DDDDDDDD.."]
     static let shortLegs = ["..PPPPPPPp..", "..PPp..PPp..", "..BBb..BBb.."]

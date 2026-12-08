@@ -35,7 +35,9 @@ struct Question: Equatable {
     /// From the last paragraph of a message, if that asks something.
     init?(endOf message: String) {
         guard let last = message.components(separatedBy: "\n\n").last(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
-              last.range(of: #"[\w)”"'*`]\?([\s*_)”"']|$)"#, options: .regularExpression) != nil else { return nil }
+              // A question between quotes is one the user could ask.
+              last.replacingOccurrences(of: #""[^"]*"|“[^”]*”"#, with: "\"\"", options: .regularExpression)
+                  .range(of: #"[\w)”"'*`]\?([\s*_)”"']|$)"#, options: .regularExpression) != nil else { return nil }
         text = String(last.replacingOccurrences(of: #"\*\*|`"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))
     }
 }

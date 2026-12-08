@@ -134,6 +134,9 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
     private lazy var dismissButton = NSButton(title: "Dismiss", target: self, action: #selector(dismissRoom))
     private lazy var okButton = NSButton(title: "OK", target: self, action: #selector(giveOK))
     private var answered: Prompt?, replied: Question?
+    /// What was in the way in Terminal. From here a grey suggestion of Claude Code looks the same as something half-typed, so the user decides.
+    private var taken: String?
+    private var flashing = Date.distantPast
     private var crew = Crew(), frameNumber = 0
     private var opening = false, wasBusy = false, showsSummary = false
     private var party: Int?
@@ -223,6 +226,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         var new = incoming
         if let order, order.until > Date() { new.tasks = sorted(new.tasks, by: order.tasks) } else { order = nil }
         session = new
+        theme = .of(new.project, title: new.task)
         if [.typing, .thinking, .stuck].contains(new.state) { wasBusy = true }
         if new.state == .done, wasBusy {
             wasBusy = false
@@ -244,10 +248,12 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
 
         // During the party everybody stays, and so does what they celebrate.
         if dragged == nil, party == nil || new.state != .done {
-            crew.update(team: new.team, items: new.items.map(\.item), resting: new.state == .done ? min(4000, Int(Date().timeIntervalSince(new.since)) * 8) : nil, frame: frameNumber, lead: leadName)
+            crew.update(team: new.team, items: new.items.map(\.item), resting: new.state == .done ? min(4000, Int(Date().timeIntervalSince(new.since)) * 8) : nil, frame: frameNumber, lead: leadName, project: new.project)
             scene.lines = (showsSummary ? new.summary.map { fitted(ScreenLine(text: $0, full: $0)) } : board(new.tasks))
                 + new.answers.map { fitted(ScreenLine(text: shortened($0.text, to: 130), full: $0.question + "\n\n" + $0.text, isAnswer: true)) }
         }
+
+        toolTip! += "\nAlways here: " + crew.workers.sorted { $0.seat < $1.seat }.compactMap { worker in worker.job.map { "\(worker.name) the \($0)" } }.joined(separator: ", ")
 
         if new.prompt == nil { answered = nil }
         request.stringValue = new.prompt?.request ?? ""
@@ -257,7 +263,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         show(new.question == replied ? nil : new.question)
         resumeButton.isHidden = new.hint == nil
         dismissButton.isHidden = new.resume == nil
-        if !opening { setHint(new.hint) }
+        if !opening, flashing < Date() { setHint(new.hint) }
     }
 
     func draw(frame: Int) {
@@ -269,7 +275,7 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         think(frame)
         let picture = Scene(state: session.state, look: stableHash(session.id), frame: frame, hour: Calendar.current.component(.hour, from: Date()), crew: crew,
                             items: session.items.map(\.item), screen: scene.lines, doing: session.detail, party: party.map { frame - $0 },
-                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text), $0.aloud) }, decor: Decor(stableHash(session.project), theme), name: leadName, rows: rows, doors: doors, guest: guest, mad: mad)
+                            thought: thought.map { ($0.seat, scene.width(ofThought: $0.text), $0.aloud) }, decor: decor, name: leadName, rows: rows, doors: doors, guest: guest, mad: mad)
         scene.picture = picture
         scene.show(thought?.text, at: picture.bubble)
     }
@@ -279,15 +285,16 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         hint.superview?.isHidden = text == nil
     }
 
-    /// Says something for a few seconds.
-    private func flash(_ text: String) {
-        opening = true
+    /// Says something for a few seconds; the next update takes it away.
+    private func flash(_ text: String, seconds: TimeInterval = 5) {
+        flashing = Date() + seconds
         setHint(text)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            guard let self else { return }
-            opening = false
-            setHint(session.hint)
-        }
+    }
+
+    private func notSent(_ result: Sending) {
+        guard case .taken(let text) = result else { return flash("Not sent: its prompt is in use. Click to look") }
+        taken = text
+        flash("Not sent. If “\(shortened(text, to: 24))” is grey in Terminal, send again", seconds: 20)
     }
 
     private func celebrate() {
@@ -296,19 +303,33 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
     }
 
     private var look: Int { stableHash(session.id) }
-    private var theme: Theme { .of(session.project, title: session.task) }
+    /// Asked for many times per frame, so only looked up when the session changes.
+    private(set) var theme = Theme.plain
+    /// The place in the building, and what is behind its own window.
+    var number = 0, view = Theme.plain
+    private var decor: Decor {
+        var decor = Decor(stableHash(session.project), theme)
+        (decor.number, decor.view) = (number, view)
+        return decor
+    }
     let leadName: String
     /// The same in all offices.
     var rows = Scene.boardRows
     /// How far they are open; without a corridor on the left there is no door there.
     var doors: (left: Int?, right: Int) = (nil, 0)
     var guest: Person?
-    var canTalk: Bool { party == nil && Talk.reply(session.state) != nil }
+    var canTalk: Bool { party == nil && guest?.turn == nil && Talk.reply(session.state) != nil }
     func say(_ text: String, mad: Bool = false) { call = (text, frameNumber + 42, mad) }
 
     /// Every eleven seconds somebody thinks something for six, preferably somebody on their feet. In a team every other time is a chat.
     private func think(_ frame: Int) {
         mad = nil
+        if let guest, let turn = guest.turn {
+            let (asks, answer) = Talk.courier[(guest.look + look) % Talk.courier.count]
+            // Somebody who needs you, is stuck or was cut off says nothing back.
+            guard turn != 1 || party == nil && [.typing, .thinking, .done].contains(session.state) else { return thought = nil }
+            return thought = (-1, turn == 1 ? nil : Talk.guest, [asks, Talk.fill(answer, "", leadName), Talk.oops][turn], true)
+        }
         if let call, frame < call.until, canTalk {
             if call.mad { mad = frame + 42 - call.until }
             return thought = (-1, nil, call.text, true)
@@ -340,27 +361,27 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         if let step = who == nil ? rest.step : who!.now(frame, roams: true).step {
             activity = (step.cup ?? step.fetches).map { "\($0)" } ?? (step.carries ? "box" : "walk")
         } else if let who {
-            activity = who.task.kind == .inLine ? "line" : who.task.doing ?? session.detail
+            activity = who.task.map { $0.kind == .inLine ? "line" : $0.doing ?? session.detail } ?? who.job?.rawValue ?? "rest"
         } else {
             activity = session.state == .done ? "rest" : session.state == .stuck ? "stuck" : session.detail
         }
-        thought = (slot, who?.seat, Thoughts.pick(activity, task: who?.task.text ?? session.tasks.first?.text ?? "", seed: seed / 3), false)
+        thought = (slot, who?.seat, Thoughts.pick(activity, task: (who.map(\.task) ?? session.tasks.first)?.text ?? "", seed: seed / 3), false)
     }
 
     // MARK: The board
 
     private func fitted(_ line: ScreenLine) -> ScreenLine {
         var line = line
-        line.rows = min(3, SceneView.rows(line, marked: !line.isAnswer && !crew.workers.isEmpty))
+        line.rows = min(3, SceneView.rows(line, marked: !line.isAnswer && !session.team.isEmpty))
         return line
     }
 
     private func board(_ jobs: [TeamTask]) -> [ScreenLine] {
         let died = session.state == .cutoff || session.state == .stopped
         return jobs.map { job in
-            let start = died ? "✕ " : crew.workers.isEmpty && jobs.count > 1 ? "• " : ""
-            return fitted(ScreenLine(text: start + [.asked: "", .inLine: "In line: ", .helper: "Helper: "][job.kind]! + shortened(job.text), full: (crew.workers.first { $0.task.text == job.text }.map { $0.name + ": " } ?? "") + job.text,
-                                     waits: job.kind == .inLine, died: died, time: job.since.map { age($0) } ?? "", seat: crew.workers.first { $0.task.text == job.text }?.seat))
+            let start = died ? "✕ " : session.team.isEmpty && jobs.count > 1 ? "• " : ""
+            return fitted(ScreenLine(text: start + [.asked: "", .inLine: "In line: ", .helper: "Helper: "][job.kind]! + shortened(job.text), full: (crew.workers.first { $0.task?.text == job.text }.map { $0.name + ": " } ?? "") + job.text,
+                                     waits: job.kind == .inLine, died: died, time: job.since.map { age($0) } ?? "", seat: crew.workers.first { $0.task?.text == job.text }?.seat))
         }
     }
 
@@ -418,9 +439,14 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
 
     private func tell(_ message: String, failed: @escaping () -> Void = {}) {
         guard let tab = session.tty else { return }
-        send(message, tty: tab) { [weak self] sent in
-            if !sent { failed() }
-            self?.flash(sent ? "Told Claude" : "Not sent: its prompt is in use. Click to look")
+        send(message, tty: tab, over: taken) { [weak self] result in
+            guard result == .sent else {
+                failed()
+                self?.notSent(result)
+                return
+            }
+            self?.taken = nil
+            self?.flash("Told Claude")
         }
     }
 
@@ -490,18 +516,16 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
         if let old, oneLine(text) == old.text { return edit(nil) }
         field.isEnabled = false
         let question = old != nil || session.question == replied ? nil : session.question
-        let done = { [weak self] (sent: Bool) in
+        let done = { [weak self] (result: Sending) in
             guard let self else { return }
             field.isEnabled = true
-            guard sent else {
-                flash("Not sent: its prompt is in use. Click to look")
-                return
-            }
+            guard result == .sent else { return notSent(result) }
+            taken = nil
             if question != nil { replied = question }
             edit(nil)
             flash("Sent")
         }
-        if let question { answer(text, to: question, tty: tab, done: done) } else { send(old.map { Order.change($0.text, to: oneLine(text)) } ?? oneLine(text), tty: tab, done: done) }
+        if let question { answer(text, to: question, tty: tab, over: taken, done: done) } else { send(old.map { Order.change($0.text, to: oneLine(text)) } ?? oneLine(text), tty: tab, over: taken, done: done) }
     }
 
     func startTyping() { window?.makeFirstResponder(field) }
@@ -550,15 +574,16 @@ final class RoomView: NSStackView, NSTextFieldDelegate {
     override func mouseDragged(with event: NSEvent) {
         let point = scene.convert(event.locationInWindow, from: nil)
         if dragged != nil { return drag(to: point.y) }
+        guard let start = pressed else { closeup?.pan(event.deltaX, event.deltaY); return }
         // A few points of slack, so a shaky click still counts as a click.
-        guard let start = pressed, hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y) > 4 else { return }
+        guard hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y) > 4 else { return }
         let from = scene.convert(start.locationInWindow, from: nil)
         pressed = nil
-        // A task goes up or down the list; anything else moves the window.
+        // A task goes up or down the list; anything else moves the window, or from closer by the building.
         if session.tasks.count > 1, let line = scene.line(at: from), job(line) != nil {
             dragged = (line, from.y - scene.labels[line].frame.minY)
             drag(to: point.y)
-        } else {
+        } else if closeup?.isCloser != true {
             window?.performDrag(with: start)
         }
     }
@@ -596,9 +621,65 @@ enum Edge: String {
     }
 }
 
+/// Shows the whole building, or a part of it from closer by.
+final class Closeup: NSScrollView {
+    /// The scale at which everything fits. Going back never goes further than that.
+    var fitting: CGFloat {
+        get { minMagnification }
+        set {
+            let stays = isCloser && magnification > newValue
+            minMagnification = newValue
+            if !stays { magnification = newValue }
+        }
+    }
+    var isCloser: Bool { magnification > minMagnification * 1.001 }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        minMagnification = magnification
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// `point` is in the window, and stays where it is.
+    func zoom(by factor: CGFloat, at point: NSPoint) {
+        let new = magnification * factor
+        // The last bit of the way back goes by itself.
+        setMagnification(factor < 1 && new < fitting * 1.02 ? fitting : min(new, maxMagnification), centeredAt: contentView.convert(point, from: nil))
+    }
+
+    /// Only from closer by is there anything to move.
+    func pan(_ dx: CGFloat, _ dy: CGFloat) {
+        guard isCloser else { return }
+        let moved = contentView.bounds.offsetBy(dx: -dx / magnification, dy: -dy / magnification)
+        contentView.scroll(to: contentView.constrainBoundsRect(moved).origin)
+        reflectScrolledClipView(contentView)
+    }
+
+    override func magnify(with event: NSEvent) { zoom(by: 1 + event.magnification, at: event.locationInWindow) }
+
+    /// Up is closer, whatever the direction of scrolling is in the settings. Sideways goes along the offices.
+    override func scrollWheel(with event: NSEvent) {
+        let dx = event.scrollingDeltaX, dy = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
+        let isPrecise = event.hasPreciseScrollingDeltas // a trackpad counts points, a wheel counts lines
+        if abs(dx) > abs(dy) { pan(isPrecise ? dx : dx * 20, 0) } else if dy != 0 { zoom(by: exp(max(-0.3, min(0.3, dy * (isPrecise ? 0.004 : 0.08)))), at: event.locationInWindow) }
+    }
+}
+
+extension NSView {
+    var closeup: Closeup? { enclosingScrollView as? Closeup }
+}
+
 /// The building all offices are in, cut open at the front, with the limits of the plan above it.
 final class FloorPlan: NSView {
-    struct Office: Equatable { var frame: NSRect, picture: NSRect, wall: Int, height: Int }
+    struct Office: Equatable {
+        var frame: NSRect, picture: NSRect, wall: Int, height: Int
+        /// On the big pixels of the building. When zoomed, macOS puts offices that stand next to each other a hair apart.
+        var snapped: Office {
+            let snap = { (v: CGFloat) in ((v + 0.01) / 2).rounded() * 2 }
+            let whole = { (r: NSRect) in NSRect(x: snap(r.minX), y: snap(r.minY), width: snap(r.maxX) - snap(r.minX), height: snap(r.maxY) - snap(r.minY)) }
+            return Office(frame: whole(frame), picture: whole(picture), wall: wall, height: height)
+        }
+    }
 
     static let wall: CGFloat = 14, spacing: CGFloat = 12, barHeight: CGFloat = 34, roof: CGFloat = 54, ground: CGFloat = 18
     /// Below the name plates, so people fit under the stairs.
@@ -609,7 +690,8 @@ final class FloorPlan: NSView {
     private var hallViews: [SceneView] = []
     private var street: Int { Int((bounds.height - FloorPlan.ground) / 2) }
 
-    func build(_ new: [Office], isRow: Bool) {
+    func build(_ measured: [Office], isRow: Bool) {
+        let new = measured.map(\.snapped)
         let newHalls = FloorPlan.halls(new, isRow: isRow, street: street)
         guard new != offices || newHalls != halls else { return }
         (offices, halls) = (new, newHalls)
@@ -639,7 +721,7 @@ final class FloorPlan: NSView {
     func traffic(_ frame: Int, entering: [[(look: Int, shirt: Int, carries: Bool, t: Int)]]) -> [Traffic] {
         let lift = lift(frame)
         return zip(halls, entering).map { hall, entering in
-            var now = hall.visit(frame)
+            var now = hall.visit(frame, doors: halls.count - 1)
             for one in entering {
                 now.left = max(now.left, Hall.ajar(one.t))
                 now.street = max(now.street, Hall.ajar(one.t + Hall.climb))
@@ -671,13 +753,14 @@ final class FloorPlan: NSView {
         }
     }
 
-    // Everything that is not an office moves the window.
+    // Everything that is not an office moves the window, or from closer by the building.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
         return hit is SceneView || type(of: hit) == NSStackView.self ? self : hit
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    override func mouseDown(with event: NSEvent) { if closeup?.isCloser != true { window?.performDrag(with: event) } }
+    override func mouseDragged(with event: NSEvent) { closeup?.pan(event.deltaX, event.deltaY) }
 
     var daylight = Daylight.day { didSet { if daylight != oldValue { needsDisplay = true } } }
     var usage: Usage? { didSet { if usage != oldValue { needsDisplay = true } } }
@@ -792,7 +875,7 @@ final class FloorPlan: NSView {
         for x in [0, width - 1] { fill(x, roof, 1, street - roof, Scene.line) }
         for office in offices {
             let x = Int(office.frame.minX / 2), w = Int(office.frame.width / 2), up = Int(office.picture.minY / 2), down = Int(office.picture.maxY / 2)
-            let isLast = office.frame.maxY >= (offices.map(\.frame.maxY).max() ?? 0) - 1 || offices.allSatisfy { $0.frame.minY == office.frame.minY }
+            let isLast = halls.first?.hasLift != true || office.frame.maxY >= (offices.map(\.frame.maxY).max() ?? 0) - 1
             let end = isLast ? street : Int(office.frame.maxY / 2)
             fill(x - 1, up - 1, w + 2, end - up + 1, Scene.line)
             // The name plate: plain, so it is easy to read.
@@ -828,21 +911,16 @@ final class FloorPlan: NSView {
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: windowWidth, height: 100),
                         styleMask: [.titled, .closable, .miniaturizable, .resizable, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let rooms = NSStackView(), page = FloorPlan(), scroll = NSScrollView()
+    private let rooms = NSStackView(), page = FloorPlan(), scroll = Closeup()
     private let empty = NSTextField(wrappingLabelWithString: "Nobody is in. Run claude in Terminal and a desk appears here.")
     private let scanner = Scanner(), queue = DispatchQueue(label: "scan", qos: .utility)
     private let counter = TokenCounter(), total = NSTextField(labelWithString: "")
     private var book: TokenBook?
     private var frameNumber = 0
-    /// How much bigger or smaller than normal everything is drawn.
+    /// How much bigger or smaller than normal the user wants everything. It is drawn smaller than that when it would not fit on the screen.
     private var zoom = UserDefaults.standard.object(forKey: "zoom") as? CGFloat ?? 1 {
-        didSet {
-            scroll.magnification = zoom
-            if !demo { UserDefaults.standard.set(zoom, forKey: "zoom") }
-        }
+        didSet { if !demo { UserDefaults.standard.set(zoom, forKey: "zoom") } }
     }
-    /// The part of the office that fits in the window, at normal size.
-    private var shown = NSSize(width: windowWidth, height: 100)
     private var edge = Edge(rawValue: UserDefaults.standard.string(forKey: "edge") ?? "") ?? .right
     let demo: Bool
 
@@ -868,25 +946,30 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         empty.widthAnchor.constraint(equalToConstant: windowWidth).isActive = true
         scroll.documentView = page
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.magnification = zoom
+        scroll.horizontalScrollElasticity = .none
+        scroll.verticalScrollElasticity = .none
         scroll.wantsLayer = true
         panel.contentView = scroll
         total.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         total.textColor = .secondaryLabelColor
-        let corner = NSTitlebarAccessoryViewController()
         let write = NSButton(image: NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "Give a task")!, target: self, action: #selector(togglePrompts))
         write.isBordered = false
         write.toolTip = "Give a task to a running session"
         pinButton.target = self
         pinButton.action = #selector(togglePin)
         pinButton.isBordered = false
-        corner.view = NSStackView(views: [total, write, pinButton])
-        (corner.view as! NSStackView).edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 8)
-        corner.layoutAttribute = .right
-        panel.addTitlebarAccessoryViewController(corner)
+        let list = NSButton(image: NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: "Open a project")!, target: self, action: #selector(listProjects))
+        list.isBordered = false
+        list.toolTip = "Open a project"
+        for (side, views) in [(.left, [list]), (.right, [total, write, pinButton])] as [(NSLayoutConstraint.Attribute, [NSView])] {
+            let corner = NSTitlebarAccessoryViewController(), stack = NSStackView(views: views)
+            stack.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 8)
+            // Without a size of its own the title bar does not show it.
+            stack.setFrameSize(stack.fittingSize)
+            corner.view = stack
+            corner.layoutAttribute = side
+            panel.addTitlebarAccessoryViewController(corner)
+        }
 
         show(demo ? App.demoSessions() : scanner.scan())
         if demo { page.usage = Usage("Current session: 38% used · resets Jan 7 at 3:50am\nCurrent week (all models): 72% used · resets Jan 9 at 7pm") }
@@ -940,18 +1023,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Dragging an edge or corner scales the office. The window keeps its proportions, so the width says it all.
     func windowDidResize(_ notification: Notification) {
-        if panel.inLiveResize { zoom = scroll.frame.width / shown.width }
+        guard panel.inLiveResize else { return }
+        zoom = scroll.frame.width / page.frame.width
+        scroll.fitting = zoom
     }
     func windowDidEndLiveResize(_ notification: Notification) { DispatchQueue.main.async { self.fit() } }
 
     /// The green button: from normal to double size, or as big as the screen allows, and back.
     func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
-        if zoom == 1, let screen = panel.screen?.visibleFrame {
-            let room = panel.contentRect(forFrameRect: screen).size
-            zoom = max(0.5, min(2, room.width / page.frame.width, room.height / page.frame.height))
-        } else {
-            zoom = 1
-        }
+        zoom = zoom == 1 ? 2 : 1
         fit()
         return false
     }
@@ -998,25 +1078,32 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func wantedSize(in screen: NSRect) -> NSSize {
-        // macOS changes this by itself when a mouse is connected, and wide bars would cover part of the rooms.
-        scroll.scrollerStyle = .overlay
-        page.layoutSubtreeIfNeeded()
-        let all = rooms.arrangedSubviews.compactMap { $0 as? RoomView }
-        let office = rooms.fittingSize, beside = all.isEmpty ? 0 : FloorPlan.hall(edge.isRow)
-        let size = NSSize(width: office.width + beside + 2 * FloorPlan.wall, height: office.height + FloorPlan.barHeight + FloorPlan.roof + FloorPlan.entrance + FloorPlan.ground)
+        let all = rooms.arrangedSubviews.compactMap { $0 as? RoomView }, room = panel.contentRect(forFrameRect: screen).size
+        let measure = { [self] in
+            page.layoutSubtreeIfNeeded()
+            let office = rooms.fittingSize, beside = all.isEmpty ? 0 : FloorPlan.hall(edge.isRow)
+            return NSSize(width: office.width + beside + 2 * FloorPlan.wall, height: office.height + FloorPlan.barHeight + FloorPlan.roof + FloorPlan.entrance + FloorPlan.ground)
+        }
+        var size = measure()
+        // From closer by the text is also rounded differently, which is no reason to change the window.
+        if scroll.isCloser, abs(size.width - page.frame.width) < 3, abs(size.height - page.frame.height) < 3 { size = page.frame.size }
+        let most = min(room.width / size.width, room.height / size.height), wanted = min(zoom, most)
+        // At another scale macOS rounds the text differently, and the building gets a hair bigger or smaller. So it stays as it is while it fits.
+        if scroll.fitting > wanted || scroll.fitting < wanted * 0.985 {
+            scroll.fitting = min(zoom, most * 0.995)
+            size = measure()
+        }
+        let scale = scroll.fitting
         page.setFrameSize(size)
         page.layoutSubtreeIfNeeded()
         page.daylight = Daylight(hour: Calendar.current.component(.hour, from: Date()))
         page.build(all.map { .init(frame: $0.convert($0.bounds, to: page), picture: $0.pictureFrame(in: page), wall: $0.picture?.wall ?? 0, height: $0.picture?.height ?? 0) }, isRow: edge.isRow)
         drawHalls()
-        let outer = panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: (size.width * zoom).rounded(), height: (size.height * zoom).rounded())).size
-        let fitting = NSSize(width: min(outer.width, screen.width), height: min(outer.height, screen.height))
-        let content = panel.contentRect(forFrameRect: NSRect(origin: .zero, size: fitting)).size
-        shown = NSSize(width: content.width / zoom, height: content.height / zoom)
-        panel.contentAspectRatio = content
-        panel.contentMinSize = NSSize(width: shown.width * 0.5, height: shown.height * 0.5)
-        panel.contentMaxSize = NSSize(width: shown.width * 3, height: shown.height * 3)
-        return fitting
+        let content = { (scale: CGFloat) in NSSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded()) }
+        panel.contentAspectRatio = content(scale)
+        panel.contentMinSize = content(min(0.5, scale))
+        panel.contentMaxSize = content(min(3, most))
+        return panel.frameRect(forContentRect: NSRect(origin: .zero, size: content(scale))).size
     }
 
     // MARK: Content
@@ -1071,7 +1158,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let all = rooms.arrangedSubviews.compactMap { $0 as? RoomView }, traffic = page.traffic(frameNumber, entering: all.map(\.entering))
         // The fullest board decides how high they all are.
         let rows = max(Scene.boardRows, all.map(\.boardRows).max() ?? 0), isNew = all.contains { $0.rows != rows }
+        // Two projects of the same kind do not look out on the same thing.
+        var views = Set<Theme>(), free = Theme.allCases.filter { theme in !all.contains { $0.theme == theme } }
         for (i, room) in all.enumerated() {
+            (room.number, room.view) = (i, views.insert(room.theme).inserted || free.isEmpty ? room.theme : free.removeFirst())
             room.rows = rows
             room.doors = (edge.isRow && i > 0 ? i <= traffic.count ? traffic[i - 1].right : 0 : nil, i < traffic.count ? traffic[i].left : 0)
             room.guest = i > 0 && i <= traffic.count ? traffic[i - 1].guest : nil
@@ -1150,6 +1240,67 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard prompting, let first = all.first(where: { $0.session.tty != nil }) else { return }
         panel.makeKey()
         first.startTyping()
+    }
+
+    /// A project that is open comes to the front, any other starts in a new Terminal window.
+    private func project(in folder: String) -> Session? {
+        rooms.arrangedSubviews.compactMap { ($0 as? RoomView)?.session }.first { $0.tty != nil && $0.folder == storedName(folder) } ?? openCommand(folder: folder).map {
+            Session(id: "", project: projectName(folder), task: (folder as NSString).abbreviatingWithTildeInPath, state: .done, detail: "", since: Date(), resume: $0)
+        }
+    }
+
+    @objc private func listProjects(_ button: NSButton) {
+        let all = demo ? App.demoSessions() : scanner.projects().compactMap(project)
+        let menu = NSMenu()
+        menu.addItem(withTitle: "New project…", action: #selector(newProject), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Open folder…", action: #selector(openFolder), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        for session in all {
+            let item = menu.addItem(withTitle: session.project, action: #selector(openProject), keyEquivalent: "")
+            item.target = self
+            item.representedObject = session
+            item.toolTip = session.task
+            item.state = session.tty == nil ? .off : .on
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY + 4 : -4), in: button)
+    }
+
+    @objc private func openProject(_ item: NSMenuItem) {
+        open(item.representedObject as? Session)
+    }
+
+    private func open(_ session: Session?) {
+        guard let session else { return NSSound.beep() }
+        openInTerminal(session) { if !$0 { NSSound.beep() } }
+    }
+
+    @objc private func newProject() {
+        let ask = NSSavePanel()
+        ask.title = "New project"
+        ask.message = "What is the new project called?"
+        ask.nameFieldLabel = "Name:"
+        ask.nameFieldStringValue = ""
+        ask.prompt = "Start"
+        ask.showsTagField = false
+        ask.directoryURL = URL(fileURLWithPath: usualPlace(scanner.projects()) ?? NSHomeDirectory())
+        NSApp.activate(ignoringOtherApps: true)
+        guard ask.runModal() == .OK, let folder = ask.url else { return }
+        do {
+            // Leaves a folder that is already there as it is.
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            open(project(in: folder.path))
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    @objc private func openFolder() {
+        let ask = NSOpenPanel()
+        ask.message = "Which folder should Claude Code work in?"
+        ask.canChooseFiles = false
+        ask.canChooseDirectories = true
+        NSApp.activate(ignoringOtherApps: true)
+        if ask.runModal() == .OK, let folder = ask.url { open(project(in: folder.path)) }
     }
 
     private func refreshUsage() {

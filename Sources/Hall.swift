@@ -1,7 +1,11 @@
 import Foundation
 
 /// Somebody who is not in their own office.
-struct Person { var look: Int, shirt: Int, step: Step }
+struct Person {
+    var look: Int, shirt: Int, step: Step
+    /// Which line of the talk with the lead it is: their own, the answer, or their own again.
+    var turn: Int?
+}
 
 /// A corridor with the stairs of the office on its left. In a pile of offices it also has the lift.
 struct Hall: Equatable {
@@ -29,10 +33,13 @@ struct Hall: Equatable {
         let up = (1...flights).map { Spot(x: $0 % 2 == 1 ? 2 : 26, y: top + (below - 2) * $0 / flights) }
         return ([Spot(x: 26, y: top)] + up + [Spot(x: flights % 2 == 1 ? -6 : 28, y: top + below - 2)]).reversed()
     }
+    /// Next to the top of every flight, on the side where the stairs are not, if it fits above the door. They are 12 by 14.
+    var windows: [Spot] {
+        stairs.dropFirst(2).map { Spot(x: $0.x > 13 ? -7 : 26, y: $0.y + ($0.y == height - wall ? 5 : -9)) }.filter { $0.y + 17 < height - wall + below - 27 }
+    }
     var toOffice: [Spot] { stairs + [Spot(x: 26, y: Hall.lane), Spot(x: -16, y: Hall.lane)] }
     var toNextOffice: [Spot] { stairs + [Spot(x: 26, y: Hall.lane), Spot(x: width + 4, y: Hall.lane)] }
     var toLift: [Spot] { stairs + [Spot(x: 26, y: Hall.lane), Spot(x: 47, y: Hall.lane), Spot(x: 47, y: 1)] }
-    var toWall: [Spot] { stairs + [Spot(x: 26, y: Hall.lane), Spot(x: 8, y: Hall.lane), Spot(x: 8, y: 9)] }
 
     /// Where somebody is at `t`; nil before and after.
     static func walk(_ way: [Spot], _ t: Int) -> Step? {
@@ -51,27 +58,25 @@ struct Hall: Equatable {
     /// How far a door is open, 0 to 3, when somebody goes through it at 0.
     static func ajar(_ t: Int) -> Int { max(0, min(3, (swing - abs(t)) / 2)) }
 
-    /// Now and then somebody brings a parcel to the next office, or comes up for a look or a drink.
-    func visit(_ frame: Int) -> Traffic {
+    /// Every so many frames, about ten minutes, a courier walks into one of the offices, hears it is the wrong building and takes the box back.
+    static let round = 4800, line = 30
+    /// `doors` is how many corridors lead to a next office: they take turns.
+    func visit(_ frame: Int, doors: Int) -> Traffic {
         guard frame > 0, !hasLift else { return Traffic() }
-        let length = 340 + number * 47 % 120, moment = frame + number * 131, t = moment % length - Hall.swing, look = stableHash("visit \(number) \(moment / length)")
-        let stay = 74, back = Hall.climb + stay, way = hasRightDoor ? toNextOffice : toWall
-        var now = Traffic(street: max(Hall.ajar(t), Hall.ajar(t - back - Hall.climb)))
-        if hasRightDoor { now.right = max(Hall.ajar(t - Hall.climb), Hall.ajar(t - back)) }
-        let person = { (step: Step) in Person(look: look, shirt: look / 60, step: step) }
-        if var step = Hall.walk(way, t) {
-            step.carries = hasRightDoor
-            now.people = [person(step)]
-        } else if var step = Hall.walk(way.reversed(), t - back) {
-            if !hasRightDoor, number % 3 == 0 { step.cup = .water }
-            now.people = [person(step)]
-        } else if (0..<stay).contains(t - Hall.climb) {
-            let inside = t - Hall.climb, door = Spot(x: -16, y: Floor.aisle), desk = Spot(x: 1, y: Floor.aisle)
-            if !hasRightDoor { now.people = [person(Step(at: way.last!))] } else {
-                var step = Floor.walk([door, desk], inside) ?? Floor.walk([desk, door], inside - stay + 17) ?? Step(at: desk, dy: 1)
-                step.carries = inside < 40
-                now.guest = person(step)
-            }
+        let n = frame / Hall.round, t = frame % Hall.round - Hall.round / 2, look = stableHash("visit \(n)")
+        guard hasRightDoor, n % doors == number else { return Traffic() }
+        let door = Spot(x: -16, y: Floor.aisle), desk = Spot(x: 1, y: Floor.aisle), steps = Floor.length([door, desk]), talk = 3 * Hall.line
+        let inside = t - Hall.climb, said = inside - steps, stay = talk + 2 * steps, back = Hall.climb + stay
+        let person = { (step: Step) in
+            var step = step
+            step.carries = true
+            return Person(look: look, shirt: look / 60, step: step)
+        }
+        var now = Traffic(right: max(Hall.ajar(inside), Hall.ajar(t - back)), street: max(Hall.ajar(t), Hall.ajar(t - back - Hall.climb)))
+        if let step = Hall.walk(toNextOffice, t) ?? Hall.walk(toNextOffice.reversed(), t - back) { now.people = [person(step)] }
+        if (0..<stay).contains(inside) {
+            now.guest = person((said < 0 ? Floor.walk([door, desk], inside) : said < talk ? nil : Floor.walk([desk, door], said - talk)) ?? Step(at: desk, dy: 1))
+            if (0..<talk).contains(said) { now.guest?.turn = said / Hall.line }
         }
         return now
     }
@@ -151,6 +156,7 @@ extension Scene {
         rect(0, w, width, 1, Scene.line)
         shadow(0, w + 1, width, 2)
 
+        window(8, w - 62, 18, 12, [.arch, .whole][hall.number % 2], Views.other(hall.number, 1), daylight, frame: [0xA8683A, Scene.white, 0x4F8F86][hall.number % 3])
         corridorThings(hall.number, tick)
         if hall.hasLift { liftDoors(lift, hall) }
         shell(paint, lit: daylight == .night ? 0.85 : 1, lamps: hall.hasLift ? [(8, 18), (40, 18)] : [(8, 18)], doors: (traffic.left, hall.hasRightDoor ? traffic.right : nil), beyond: beyond)
@@ -162,7 +168,7 @@ extension Scene {
             if n > 5 { for y in [hinge - 27, hinge - 13] { rect(x + 2, y, n - 4, 10, 0x7A4A28) } }
             dot(isLeft ? x + n - 1 : x, hinge - 16, 0xFFD95A)
         }
-        entrance(hall, traffic.street, outside, night: daylight == .night)
+        entrance(hall, traffic.street, outside, daylight)
         if hall.hasLift { shaft(lift, cabin, hall) }
 
         let people = traffic.people.sorted { $0.step.at.y < $1.step.at.y }
@@ -181,8 +187,8 @@ extension Scene {
     }
 
     /// Downstairs: the door, the mailboxes and the stairs.
-    private mutating func entrance(_ hall: Hall, _ open: Int, _ outside: UInt32, night: Bool) {
-        let top = height, ground = height + below - 2, way = hall.stairs, isLeft = way[0].x < 0
+    private mutating func entrance(_ hall: Hall, _ open: Int, _ outside: UInt32, _ daylight: Daylight) {
+        let night = daylight == .night, top = height, ground = height + below - 2, way = hall.stairs, isLeft = way[0].x < 0
         let paint: UInt32 = night ? 0xC4B48F : 0xD9CBA8
         rect(-Scene.side, top, width + 2 * Scene.side, below, paint)
         rect(-Scene.side, ground - 9, width + 2 * Scene.side, 9, 0x3F6F6A)
@@ -203,6 +209,10 @@ extension Scene {
         rect(door + leaf, ground - 23, 1, 23, 0x1F4C63)
         if leaf > 4 { rect(door + 2, ground - 21, leaf - 3, 10, night ? 0x3A4A78 : 0xBFE3F5) }
         dot(door + leaf - 1, ground - 9, 0xFFD95A)
+
+        for (i, spot) in hall.windows.reversed().enumerated() {
+            window(spot.x, wall + spot.y, 12, 14, [.arch, .round, .whole][(hall.number * 2 + i) % 3], Views.other(hall.number, 2 + i), daylight, frame: [Scene.white, 0xA8683A, 0xB8504A][(hall.number + i) % 3])
+        }
 
         // Flight by flight, every step with the railing behind it.
         for (a, b) in zip(way.dropFirst(), way.dropFirst(2)) {

@@ -77,10 +77,10 @@ func selfTest() {
     check(transcript(prompt, tool, added, skip).jobs.map(\.text) == ["add a footer"], "a task can be removed")
     let skipShort = #"{"type":"queue-operation","operation":"enqueue","content":"\#(Order.skip.message("fix"))"}"#
     check(transcript(prompt, tool, added, skipShort).jobs.count == 2, "a task that only starts the same is not removed")
-    check(emptyInput(on: "x\n\(rule)\n❯\u{a0}\n\(rule)\n  auto mode") != nil, "an empty prompt can be typed in")
-    check(emptyInput(on: "x\n\(rule)\n❯\u{a0}Press up to edit queued messages, Enter to send them now\n\(rule)\n") != nil, "the hint for queued messages counts as empty")
-    check(emptyInput(on: "x\n\(rule)\n❯\u{a0}half a thou\n\(rule)\n") == nil, "a prompt in use is left alone")
-    check(emptyInput(on: dialog(yes, "touch a.txt")) == nil, "nothing is typed into a permission prompt")
+    check(inputBox(on: "x\n\(rule)\n❯\u{a0}\n\(rule)\n  auto mode")?.text == "", "an empty prompt can be typed in")
+    check(inputBox(on: "x\n\(rule)\n❯\u{a0}Press up to edit queued messages, Enter to send them now\n\(rule)\n")?.text == "", "the hint for queued messages counts as empty")
+    check(inputBox(on: "x\n\(rule)\n❯\u{a0}half a thou\n\(rule)\n")?.text == "half a thou", "a prompt in use is recognised")
+    check(inputBox(on: dialog(yes, "touch a.txt")) == nil, "nothing is typed into a permission prompt")
     let start = Date(timeIntervalSince1970: 0), days = { (n: Double) in start + n * 86400 }
     var office = Office(project: "p", began: start, lastWorker: start, now: start)
     check(office.items.isEmpty && office.welcome(workerAt: days(0.1), project: "p", now: days(0.1)) && office.items.count == 1, "the first new worker brings something")
@@ -143,6 +143,7 @@ func selfTest() {
     check(findQuestion(on: list("☐ Fruit", "", "") + "more output") == nil && findQuestion(on: dialog(yes, "touch a.txt")) == nil, "an old list or a permission prompt is not a question")
     check(Question(endOf: "All done.\n\nShall I also do the **footer**? It takes a minute.")?.text == "Shall I also do the footer? It takes a minute.", "a question at the end is found")
     check(Question(endOf: "Why? Because.\n\nAll done, see http://a.b/?q=1 for more.") == nil, "a link is not a question")
+    check(Question(endOf: "Done.\n\nAsk me then \"is it online?\" and I will look.") == nil && Question(endOf: "Shall I call it \"Menu\"?") != nil, "a question between quotes is not for the user")
     let usageText = "Current session: 33% used · resets Dec 7 at 3:50am (Europe/Brussels)\nCurrent week (all models): 55% used · resets Dec 9 at 7pm (Europe/Brussels)"
     check(Usage(usageText).session == .init(percent: 33, resets: "Dec 7 at 3:50am") && Usage(usageText).week?.percent == 55, "the usage page is read")
     let brightness = { (hour: Int) in Scene(state: .typing, look: 1, frame: 0, hour: hour, crew: Crew(), items: [], screen: []).px.reduce(0.0) { $0 + Double($1 >> 8 & 255) } }
@@ -160,19 +161,74 @@ func selfTest() {
     check(Set(crew.workers.map(\.name)).count == crew.workers.count, "nobody in a room has the same name")
     var newcomers = Crew()
     newcomers.update(team: [], items: [], frame: 1)
-    newcomers.update(team: [TeamTask(text: "one", kind: .asked)], items: [], frame: 2)
+    let staff = newcomers.workers.map(\.name)
+    check(staff.count == Job.allCases.count && newcomers.workers.allSatisfy { $0.task == nil && $0.sits }, "the staff is there without anything to do")
+    newcomers.update(team: ["pick a nicer colour", "make the logo bigger", "translate the footer"].map { TeamTask(text: $0, kind: .asked) } + [TeamTask(text: "one", kind: .helper)], items: [], frame: 2)
+    check(newcomers.workers.map(\.job) == [.designer, .coder, .writer, nil, .tester], "the staff takes the tasks, and a helper comes from outside")
+    check(Set(newcomers.workers.map(\.seat)).count == 5, "everybody has a chair of their own")
+    var evening = newcomers
+    evening.update(team: [], items: [], frame: 900)
+    check(Set(evening.workers.map(\.name)) == Set(staff) && evening.workers.allSatisfy { $0.task == nil }, "when it is done the helper leaves and the staff stays")
     let there = 2 + Hall.climb + Hall.swing
-    check(newcomers.entering(3, look: 0).count == 1 && newcomers.workers[0].now(there, roams: true).step?.at == Floor.door && newcomers.entering(there + Hall.swing, look: 0).isEmpty, "every task has somebody who comes up the stairs")
+    check(newcomers.entering(3, look: 0).count == 1 && newcomers.workers[3].now(there, roams: true).step?.at == Floor.door && newcomers.entering(there + Hall.swing, look: 0).isEmpty, "a helper comes up the stairs")
     let houses = [33, 70, 150].map { Hall(wall: 64, height: 126, below: $0, hasLift: false, hasRightDoor: true, number: 0) }
     check(houses.allSatisfy { hall in (1..<Hall.climb).allSatisfy { t in
         let a = Hall.walk(hall.toOffice, t - 1)!.at, b = Hall.walk(hall.toOffice, t)!.at
         return max(abs(a.x - b.x), abs(a.y - b.y)) <= 4
     } }, "nobody jumps on the stairs")
+    let sights = Theme.allCases.compactMap { Views.themed[$0]?.art } + Views.others
+    check(sights.count == 33 && Set(sights).count == 33 && sights.joined().allSatisfy { $0.count == 16 && $0.allSatisfy { $0 == "." || Views.colors[$0] != nil } }, "every view is another one, and fits in its window")
+    check(Set((0..<5).flatMap { part in (0..<4).map { Views.other(part, $0) } }).count == 20 && (0..<5).allSatisfy { part in Set((0..<6).map { Views.other(part, $0) }).count == 6 }, "windows close to each other have different views")
+    let wells = (33..<240).map { Hall(wall: 64, height: 126, below: $0, hasLift: false, hasRightDoor: true, number: 0) }
+    check(wells.allSatisfy { hall in hall.windows.allSatisfy { pane in zip(hall.stairs.dropFirst(), hall.stairs.dropFirst(2)).allSatisfy { a, b in
+        // Every step, with its railing of eleven pixels, next to the frame and the sill.
+        (0...a.y - b.y).allSatisfy { n in
+            let x = a.x + 5 + (b.x - a.x) * n / (a.y - b.y), y = a.y - n
+            return x + 4 < pane.x - 2 || x - 2 > pane.x + 13 || y + 4 < pane.y - 1 || y - 11 > pane.y + 15
+        }
+    } } } && wells[0].windows.isEmpty && wells[60].windows.count == 2, "the stairs do not run in front of a window")
+    let corridors = (0..<3).map { Hall(wall: 64, height: 126, below: 33, hasLift: false, hasRightDoor: $0 < 2, number: $0) }
+    let visits = (1..<Hall.round * 4).map { frame in corridors.map { $0.visit(frame, doors: 2) } }
+    let guests = visits.map { $0.compactMap(\.guest) }, boxes = visits.flatMap { $0 }.flatMap { $0.people + [$0.guest].compactMap { $0 } }
+    check(zip(guests, guests.dropFirst()).filter { $0.isEmpty && !$1.isEmpty }.count == 4 && guests.allSatisfy { $0.count < 2 } && Set(guests.joined().compactMap(\.turn)) == [0, 1, 2], "a courier is in the wrong building only now and then")
+    check(zip(guests, guests.dropFirst()).allSatisfy { a, b in a.isEmpty || b.isEmpty || abs(a[0].step.at.x - b[0].step.at.x) <= 1 } && boxes.allSatisfy(\.step.carries), "the courier does not jump, and takes the box back")
+    check((Talk.courier.flatMap { [$0.0, Talk.fill($0.1, "", "Noor")] } + [Talk.oops]).allSatisfy { $0.count <= 36 }, "what the courier says fits")
     let rides = (1..<Lift.trip * 12).map { Lift(stops: 4).now($0) }
     check(rides.allSatisfy { $0.open <= 0 || ($0.part == 1 && $0.floor == $0.to) }, "the lift only opens where it stands")
     check(zip(rides, rides.dropFirst()).allSatisfy { $0.part < 1 || $1.part == 1 || $0.to == $1.from }, "the lift leaves from where it stopped")
     let floors = (0..<3).map { FloorPlan.Office(frame: NSRect(x: 500 * $0, y: 0, width: 396, height: 300), picture: NSRect(x: 500 * $0, y: 0, width: 396, height: 200), wall: 60 + $0, height: 93) }
     check(FloorPlan.halls(floors, isRow: true, street: 150).map(\.hasRightDoor) == [true, true, false] && FloorPlan.halls(floors, isRow: false, street: 150).map(\.floor) == [3, 2, 1], "corridors between offices, a hallway on every floor")
+    let closeup = Closeup(frame: NSRect(x: 0, y: 0, width: 800, height: 200)), building = NSView(frame: NSRect(x: 0, y: 0, width: 1600, height: 400))
+    closeup.documentView = building
+    closeup.fitting = 0.5
+    let corner = NSPoint(x: 600, y: 50), before = building.convert(corner, from: nil)
+    closeup.zoom(by: 3, at: corner)
+    let after = building.convert(corner, from: nil)
+    check(closeup.isCloser && abs(closeup.magnification - 1.5) < 0.001 && hypot(after.x - before.x, after.y - before.y) < 2, "zooming in keeps what is under the pointer there")
+    closeup.pan(-9999, 9999)
+    check(abs(closeup.documentVisibleRect.maxX - 1600) < 1 && building.bounds.contains(closeup.documentVisibleRect.insetBy(dx: 1, dy: 1)), "nobody can look past the building")
+    closeup.fitting = 0.4
+    check(abs(closeup.magnification - 1.5) < 0.001, "a new office does not push you back")
+    closeup.zoom(by: 100, at: corner)
+    closeup.zoom(by: 0.001, at: corner)
+    check(!closeup.isCloser && abs(closeup.magnification - 0.4) < 0.001, "zooming out ends where all offices fit")
+    // Measured at a zoom of 1.24, 0.8 and 1.1, on two kinds of screens.
+    let zoomed = [(87.70418000000001, 14.14583), (87.70416999999998, 13.74167), (88.12499000000003, 13.75), (87.49999000000003, 13.75), (87.5, 13.63636)].map { y, x in
+        FloorPlan.Office(frame: NSRect(x: x, y: y, width: 490, height: 428), picture: NSRect(x: x, y: y, width: 490, height: 265.94168), wall: 64, height: 126).snapped
+    }
+    check(zoomed.allSatisfy { $0 == zoomed[0] } && zoomed[0].picture == NSRect(x: 14, y: 88, width: 490, height: 266), "offices next to each other stay in line when zoomed")
+    // Folders every Mac has, and one that is gone.
+    let claude = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    for (stored, cwd, used) in [("-Applications", "/Applications/Utilities", 1.0), ("-usr-bin", "/usr/bin", 2), ("-no-such-folder", "/no/such/folder", 3), ("-private-tmp", "/private/tmp", 4)] {
+        let folder = claude.appendingPathComponent("projects/" + stored), chat = folder.appendingPathComponent("a.jsonl")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? Data("{\"type\":\"mode\"}\n{\"type\":\"user\",\"cwd\":\"\(cwd)\"}\n".utf8).write(to: chat)
+        try? FileManager.default.setAttributes([.modificationDate: days(used)], ofItemAtPath: chat.path)
+    }
+    check(Scanner(root: claude).projects() == ["/usr/bin", "/Applications"], "the menu has every project that is still there, the latest first")
+    try? FileManager.default.removeItem(at: claude)
+    check(openCommand(folder: "/tmp/it's") == #"cd '/tmp/it'\''s' && claude"# && openCommand(folder: "/tmp/a\nb") == nil, "a project is opened in its folder")
+    check(usualPlace(["/a/x", NSHomeDirectory(), "/b/y", "/b/z"]) == "/b" && usualPlace(["/a/x", "/b/y"]) == "/a" && usualPlace([]) == nil, "a new project goes where most of them are")
     let phrases = ["Bash", "Edit", "Read", "Grep", "WebSearch", "Agent"].map(toolPhrase)
     check(phrases.allSatisfy { Thoughts.doing[$0] != nil && Art.tools[$0] != nil }, "every kind of work has an icon and thoughts")
     check((Thoughts.doing.values.flatMap { $0 } + Thoughts.about.flatMap(\.thoughts)).allSatisfy { $0.count <= 36 }, "every thought fits in the bubble")

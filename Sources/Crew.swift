@@ -30,7 +30,8 @@ enum Floor {
 
     /// Even seats are behind the table, odd ones in front of it.
     static func seat(_ n: Int) -> Spot { n % 2 == 0 ? Spot(x: 46 + n / 2 * 15, y: 26) : Spot(x: 53 + n / 2 * 15, y: front) }
-    static func standing(_ n: Int) -> Spot { Spot(x: 52 + n % 4 * 13, y: aisle) }
+    /// To the right of the chairs of the staff, who would cover their faces.
+    static func standing(_ n: Int) -> Spot { Spot(x: 106 + n / 2 % 4 * 17, y: aisle) }
 
     static func route(from start: Spot, toSeat n: Int) -> [Spot] {
         let seat = seat(n)
@@ -87,16 +88,35 @@ struct Delivery {
     }
 }
 
+/// The staff of every office. They stay, also when there is nothing to do.
+enum Job: String, CaseIterable {
+    case coder, designer, tester, writer
+    /// Behind the table, where you can see their faces.
+    var seat: Int { Job.allCases.firstIndex(of: self)! * 2 }
+
+    private static let words: [(Job, String)] = [
+        (.designer, "colou?r|design|style|look|font|logo|button|layout|animat|photo|image|picture|window|menu|page|website"),
+        (.tester, "test|check|fix|bug|error|broken|crash|slow"),
+        (.writer, "text|word|title|translate|copy|readme|mail|message|blog|name|list|plan|script|caption"),
+    ]
+    /// Who a task is for, by a word in it. The coder does the rest.
+    init(for task: String) {
+        self = Job.words.first { task.range(of: #"\b("# + $0.1 + ")", options: [.regularExpression, .caseInsensitive]) != nil }?.0 ?? .coder
+    }
+}
+
 struct Worker {
-    var task: TeamTask
+    /// Only the staff can be without one.
+    var task: TeamTask?
+    var job: Job?
+    var look: Int
     var seat: Int
     var from = Floor.door
     var arrived: Int
     var delivery: Delivery?
     var name = ""
 
-    var look: Int { stableHash(task.text) }
-    var sits: Bool { task.kind != .inLine && seat < Floor.seats }
+    var sits: Bool { task?.kind != .inLine && seat < Floor.seats }
 
     /// Where they are when not in their place, and what is in their cup when they are.
     /// Frame 0 means animation is off: everybody is in their place.
@@ -130,7 +150,7 @@ struct Crew {
     /// Since when the lead has nothing to do.
     private var restingSince: Int?
 
-    mutating func update(team: [TeamTask], items new: [Item], resting: Int? = nil, frame: Int, lead: String = "") {
+    mutating func update(team: [TeamTask], items new: [Item], resting: Int? = nil, frame: Int, lead: String = "", project: String = "") {
         restingSince = resting.map { restingSince ?? frame - $0 }
         let opening = items == nil
         let gift = !opening && new.count > items!.count ? new.last : nil
@@ -140,26 +160,38 @@ struct Crew {
         var entrance = frame + Hall.climb + Hall.swing
         var before = workers, newcomer: Int?
         workers = []
+        // Whoever was there before the window opened is already seated, each at another point of their round.
+        let seated = { (look: Int) in -300 - look % 900 }
+        if opening {
+            for job in Job.allCases {
+                let look = stableHash("\(project) \(job)")
+                // Their chairs are next to each other, and two names of four letters do not fit there.
+                before.append(Worker(job: job, look: look, seat: job.seat, arrived: seated(look), name: Talk.name(look, not: [lead] + before.map(\.name) + Talk.names.filter { $0.count > 3 })))
+            }
+        }
+        for i in before.indices where before[i].job != nil && !team.contains(where: { $0.text == before[i].task?.text }) { before[i].task = nil }
         for task in team {
-            if let i = before.firstIndex(where: { $0.task.text == task.text }) {
+            if let i = before.firstIndex(where: { $0.task?.text == task.text }) {
                 var worker = before.remove(at: i)
-                if worker.task.kind == .inLine, task.kind != .inLine, worker.arrived <= frame {
+                if worker.task?.kind == .inLine, task.kind != .inLine, worker.arrived <= frame {
                     (worker.from, worker.arrived, worker.delivery) = (Floor.standing(worker.seat), frame, nil)
                 }
                 worker.task = task
                 workers.append(worker)
+            } else if task.kind == .asked, let i = before.firstIndex(where: { $0.task == nil && $0.job == Job(for: task.text) }) ?? before.firstIndex(where: { $0.task == nil }) {
+                before[i].task = task
+                workers.append(before.remove(at: i))
             } else {
-                let taken = Set((workers + before).map(\.seat))
+                let taken = Set((workers + before).map(\.seat)), look = stableHash(task.text)
                 let seat = (0...).first { !taken.contains($0) }!
-                // Whoever was there before the window opened is already seated, each at another point of their round.
-                workers.append(Worker(task: task, seat: seat, arrived: opening ? -300 - stableHash(task.text) % 900 : entrance))
-                workers[workers.count - 1].name = Talk.name(stableHash(task.text), not: [lead] + (workers + before).map(\.name))
+                workers.append(Worker(task: task, look: look, seat: seat, arrived: opening ? seated(look) : entrance, name: Talk.name(look, not: [lead] + (workers + before).map(\.name))))
                 if !opening {
                     newcomer = workers.count - 1
                     entrance += 20
                 }
             }
         }
+        workers += before.filter { $0.job != nil }
         guard let gift else { return }
         let delivery = Delivery(item: gift, started: newcomer.map { workers[$0].arrived } ?? entrance)
         if let newcomer { workers[newcomer].delivery = delivery } else { courier = delivery }

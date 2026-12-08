@@ -41,6 +41,16 @@ enum Talk {
         return ["Is it weekend yet, @b?", isWeekend ? "It is \(name), @a" : "It is only \(name), @a", outbursts[seed % outbursts.count]]
     }
 
+    /// A courier who is in the wrong building, and what the lead says to that. `@b` is the lead.
+    static let courier = [
+        ("Pizza for the dentist!", "Do I look like a dentist?"), ("Here is your piano!", "In that little box?"), ("Who ordered the snake?", "NOBODY! Out!"),
+        ("Your 400 rubber ducks!", "We only need one"), ("Is this the swimming pool?", "Do you see any water?"), ("Happy birthday, Grandma!", "My name is @b"),
+        ("Fresh fish for the zoo!", "So that is the smell"), ("A crown for the king!", "Finally! Oh, not me?"),
+    ]
+    static let oops = "Oops, wrong building!"
+    /// The seat of whoever is only visiting.
+    static let guest = -1
+
     /// From one office to another.
     static let hello = ["Hi @b, how is it going?", "@b! All good over there?", "Hey @b, still busy?", "@b, can you hear me?"]
     static func reply(_ state: State) -> [String]? {

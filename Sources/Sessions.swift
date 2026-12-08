@@ -144,18 +144,24 @@ func isRunning(_ live: Live) -> Bool {
 func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: #"'\''"#, options: .literal) + "'" }
 
 /// Nil when a name could type something else into Terminal: it is typed there, so a control character works like a key.
-func resumeCommand(folder: String, id: String) -> String? {
-    guard UUID(uuidString: id) != nil, !folder.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
-    return "cd \(shellQuote(folder)) && claude --resume \(id)"
+func openCommand(folder: String) -> String? {
+    guard !folder.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
+    return "cd \(shellQuote(folder)) && claude"
 }
+
+func resumeCommand(folder: String, id: String) -> String? {
+    UUID(uuidString: id) == nil ? nil : openCommand(folder: folder).map { $0 + " --resume \(id)" }
+}
+
+/// What Claude Code calls a project's folder in ~/.claude/projects.
+func storedName(_ path: String) -> String { path.replacingOccurrences(of: "[^A-Za-z0-9]", with: "-", options: .regularExpression) }
 
 /// `claude --resume` only finds a session from its own project folder, and the folder name on disk is
 /// that path with every symbol turned into "-". Claude may have moved into a subfolder since, so walk up.
 func projectFolder(cwd: String, storedIn folder: String) -> String? {
     var url = URL(fileURLWithPath: cwd)
     while url.path != "/" {
-        let flat = url.path.replacingOccurrences(of: "[^A-Za-z0-9]", with: "-", options: .regularExpression)
-        if flat == folder { return url.path }
+        if storedName(url.path) == folder { return url.path }
         url.deleteLastPathComponent()
     }
     return nil
@@ -163,11 +169,19 @@ func projectFolder(cwd: String, storedIn folder: String) -> String? {
 
 func projectName(_ path: String) -> String { path == NSHomeDirectory() ? "Home folder" : (path as NSString).lastPathComponent }
 
+/// Where most projects are, for a new one.
+func usualPlace(_ projects: [String]) -> String? {
+    let places = projects.filter { $0 != NSHomeDirectory() }.map { ($0 as NSString).deletingLastPathComponent }
+    return places.max { a, b in places.filter { $0 == a }.count < places.filter { $0 == b }.count }
+}
+
 final class Scanner {
-    private let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
+    private let root: URL
     private let follower = Follower(), offices = Offices()
     private struct Asked { var since = Date.distantPast, tries = 0, read = Date.distantPast, prompt: Prompt?, question: Question? }
     private var asked: [String: Asked] = [:]
+
+    init(root: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")) { self.root = root }
 
     private func contents(_ url: URL) -> [URL] {
         (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])) ?? []
@@ -214,6 +228,27 @@ final class Scanner {
         return known
     }
 
+    /// Every folder Claude Code was used in, the latest first. A stored name cannot be turned back into a path, so that comes from a chat.
+    func projects() -> [String] {
+        contents(root.appendingPathComponent("projects")).compactMap { stored -> (folder: String, used: Date)? in
+            let chats = contents(stored).filter { $0.pathExtension == "jsonl" }.map { (file: $0, used: modified($0)) }.sorted { $0.used > $1.used }
+            guard let cwd = chats.lazy.compactMap({ self.cwd($0.file) }).first else { return nil }
+            var isFolder: ObjCBool = false
+            let folder = projectFolder(cwd: cwd, storedIn: stored.lastPathComponent) ?? cwd
+            // Not the scratch folders and worktrees that tools make for themselves.
+            guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue,
+                  !folder.hasPrefix("/private/"), !folder.contains("/Library/"), !folder.contains("/.") else { return nil }
+            return (folder, chats[0].used)
+        }.sorted { $0.used > $1.used }.map(\.folder)
+    }
+
+    /// Where a chat started. The first lines can be long, but a whole transcript can be hundreds of megabytes.
+    private func cwd(_ chat: URL) -> String? {
+        guard let file = try? FileHandle(forReadingFrom: chat), let start = try? file.read(upToCount: 1 << 20) else { return nil }
+        return start.split(separator: 10).lazy.filter { $0.range(of: Data("\"cwd\":".utf8)) != nil }
+            .compactMap { (try? JSONSerialization.jsonObject(with: $0) as? [String: Any])?["cwd"] as? String }.first
+    }
+
     func scan(now: Date = Date()) -> [Session] {
         let running = contents(root.appendingPathComponent("sessions"))
             .filter { $0.pathExtension == "json" }
@@ -247,7 +282,7 @@ final class Scanner {
                            state: state, detail: detail, since: last, tty: tty(of: live.pid),
                            hint: live.status != "busy" && (state == .cutoff || state == .stopped) ? continueHint : nil,
                            tasks: (state == .done ? [] : t.jobs) + helpers(agents, now: now), isOver: t.event.isOver && live.status != "busy",
-                           steps: t.steps, summary: state == .done ? t.summary.filter { line in !answers.contains { shortened($0.text, to: 130) == line } } : [], answers: answers, items: items, folder: file?.deletingLastPathComponent().lastPathComponent ?? "", prompt: asked.prompt,
+                           steps: t.steps, summary: state == .done ? t.summary.filter { line in !answers.contains { shortened($0.text, to: 130) == line } } : [], answers: answers, items: items, folder: file?.deletingLastPathComponent().lastPathComponent ?? storedName(live.cwd), prompt: asked.prompt,
                            question: asked.question ?? (state == .waiting && t.event == .ended(asksQuestion: true) && live.status != "waiting" ? t.question : nil))
         }
 

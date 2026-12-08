@@ -36,8 +36,10 @@ struct Decor: Hashable {
     var theme: Theme
     var paper, floor: Int
     var fabric, rug: UInt32
+    /// What you see through its own window, and where in the building it is: that decides the other view.
+    var view: Theme, number = 0
     init(_ n: Int, _ theme: Theme = .plain) {
-        self.theme = theme
+        (self.theme, view) = (theme, theme)
         (paper, floor) = (n % 4, theme.floor ?? n / 4 % 3)
         fabric = [0xC2453F, 0x2F8F83, 0xE0B23C, 0x6A5ACD][theme == .stage ? 0 : n / 12 % 4]
         rug = [0xB9425A, 0x3F7F94, 0x5E8C4F, 0x8A5BA8][n / 48 % 4]
@@ -77,7 +79,7 @@ extension Scene {
         floor(decor)
         rect(0, w, Scene.width, 1, Scene.line)
         shadow(0, w + 1, Scene.width, 2)
-        window(daylight, decor)
+        windows(daylight, decor)
 
         // Mugs above the coffee.
         rect(141, w - 18, 24, 1, 0x9A6238)
@@ -91,8 +93,7 @@ extension Scene {
         let mat = w + Floor.aisle - 3
         rect(167, mat, 22, 5, Scene.shade(decor.fabric, 0.6))
         for x in stride(from: 168, to: 188, by: 2) { rect(x, mat + 1, 1, 3, Scene.shade(decor.fabric, 0.85)) }
-        poster(decor.paper, 39, w - 22)
-        poster(decor.paper + 1 + decor.floor % 3, 55, w - 22)
+        poster(decor.paper, 60, w - 22)
     }
 
     private mutating func floor(_ decor: Decor) {
@@ -135,28 +136,11 @@ extension Scene {
         }
     }
 
-    private mutating func window(_ daylight: Daylight, _ decor: Decor) {
-        let top = wall - 22, night = daylight == .night
-        block(4, top, 18, 15, Scene.white)
-        let sky: [UInt32] = night ? [0x1A2348, 0x27335C, 0x34427A] : daylight == .day ? [0x9FD6F2, 0xB8E2F7, 0xD6F0FB] : [0xE98A6A, 0xF6A878, 0xFBD08E]
-        for (i, c) in sky.enumerated() { rect(5, top + 1 + i * 4, 16, 5, c) }
-        if night {
-            rect(16, top + 2, 3, 3, 0xF6EFC8)
-            dot(16, top + 2, 0xCFC79C)
-            for (x, y) in [(7, 2), (10, 5), (14, 6), (19, 7)] { dot(x, top + y, 0xF6EFC8) }
-        } else {
-            rect(15, top + (daylight == .day ? 2 : 6), 4, 4, daylight == .day ? 0xFFD95A : 0xF0603C)
-            rect(6, top + 4, 5, 1, Scene.white)
-            rect(7, top + 3, 3, 1, Scene.white)
-        }
-        // The rest of the city.
-        for (i, h) in [3, 3, 5, 5, 2, 4, 4, 6, 6, 3, 3, 5, 4, 4, 2, 3].enumerated() {
-            rect(5 + i, top + 14 - h, 1, h, night ? 0x121934 : daylight == .day ? 0x8DB0C6 : 0xA4604F)
-            if night, i % 3 == 0, h > 3 { dot(5 + i, top + 15 - h, 0xFFD95A) }
-        }
-        rect(12, top + 1, 1, 13, Scene.white)
-        rect(13, top + 1, 1, 13, 0xC9CDD3)
-        block(3, top + 15, 20, 1, Scene.white)
+    private mutating func windows(_ daylight: Daylight, _ decor: Decor) {
+        let top = wall - 22
+        window(4, top, 18, 15, .whole, Views.other(decor.number, 0), daylight, sun: true)
+        let (pane, view) = Views.themed[decor.view]!
+        window(38, top, 18, 15, pane, view, daylight, frame: [Scene.white, 0xA8683A, 0x4F8F86, 0xE8E0C8, 0xB8504A][decor.view.rawValue % 5])
         // Curtains, with folds and a tie.
         rect(0, top - 2, 26, 1, 0x9A6238)
         for x in [1, 20] {

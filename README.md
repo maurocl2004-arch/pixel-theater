@@ -8,7 +8,7 @@
 
 See who is working, who needs you and who got cut off. Answer, resume and hand out tasks in the same window.
 
-[Install](#install) · [What you see](#what-you-see) · [What you can do](#what-you-can-do) · [How it works](#how-it-works) · [Donate](#buy-the-office-a-coffee)
+[Install](#install) · [What you see](#what-you-see) · [Meet the team](#meet-the-team) · [What you can do](#what-you-can-do) · [How it works](#how-it-works) · [☕ Donate](#buy-the-office-a-coffee)
 
 </div>
 
@@ -56,9 +56,9 @@ The colour of the office tells you how it is going.
 </tr>
 </table>
 
-### One person per task
+### The board
 
-<img src="docs/team.png" width="396" align="right" alt="Five people around one table, with their four tasks on the board above them">
+<img src="docs/team.png" width="396" align="right" alt="An office with four tasks on the board, the team behind the table, a helper and somebody who waits in line">
 
 The board shows what you asked, what you added while it was busy, what is still in line, and running subagents. Everything on it has
 its own worker, and the colour in front of a task is the shirt of whoever does it.
@@ -78,8 +78,8 @@ and weekly limits is gone.
   board is empty.
 - **The second board** shows how Claude's reply to your question begins, until you give the next task. Hold the mouse on it to read more.
   When you ask something in between other work, it shows the part of the reply that is about your question, or nothing if it cannot find one.
-- **The team** stays until the whole turn is done, or until you say that a task is. Claude Code does not record which of the tasks is
-  finished.
+- **Extra people** come for subagents, for tasks in line and when all four are busy. They stay until the whole turn is done, or until
+  you say that a task is. Claude Code does not record which of the tasks is finished.
 - **Steps** count the tools Claude used for this turn. There is no percentage, because Claude Code does not know one.
 - **Tokens** are what Claude wrote plus what was new for it to read. The conversation so far, which is sent again with every step, is
   left out because it would be nearly everything; hold the mouse on a room or on the total to see it. Counting starts with the
@@ -87,6 +87,23 @@ and weekly limits is gone.
 - **The usage bars** are refreshed every five minutes.
 
 </details>
+
+## Meet the team
+
+Four people always stay in every office, also when there is nothing to do. Your task goes to whoever fits best and is free. Each project
+keeps its own four, with the same faces and names.
+
+<table>
+<tr>
+<td width="25%" valign="top"><img src="docs/staff-coder.png" alt="Somebody with headphones"><br><b>The coder</b> wears headphones and does everything the others don't.</td>
+<td width="25%" valign="top"><img src="docs/staff-designer.png" alt="Somebody with a red beret"><br><b>The designer</b> wears a beret and gets colours, buttons, pages and photos.</td>
+<td width="25%" valign="top"><img src="docs/staff-tester.png" alt="Somebody with a yellow helmet"><br><b>The tester</b> wears a helmet and gets bugs, errors and checks.</td>
+<td width="25%" valign="top"><img src="docs/staff-writer.png" alt="Somebody with a green visor"><br><b>The writer</b> wears a visor and gets texts, titles and translations.</td>
+</tr>
+</table>
+
+The lead sits at the head of the table and shows how the session is doing. This is all for show: who gets a task changes nothing about
+what Claude does.
 
 ## What you can do
 
@@ -112,14 +129,24 @@ Resume continues the session, in a new Terminal window if the old one was closed
 </tr>
 </table>
 
+### Look from closer by
+
+Scroll up or pinch to zoom in on what is under the pointer, and scroll down to see all offices again. Zoomed in you drag to look around,
+or swipe sideways to go along the offices.
+
+![The window zooms in from three offices to one, until you can see everybody's face, and back](docs/zoom.gif)
+
 ### Run the office
 
+- **Open a project** with the menu (☰) in the title bar. It lists every folder you used Claude Code in. One that is already open comes to
+  the front, any other starts a new chat in a new Terminal window. "New project…" asks for a name and makes the folder for you.
 - **Give a task** with the pencil in the title bar.
 - **Drag a task** up or down on the board. Claude is told the new order, most important first.
 - **Click a task** to do it first, change it, mark it as done or remove it.
 - **Click a room** to bring its Terminal tab to the front.
 - **Put the window anywhere.** At the top or bottom of the screen the offices stand in a row, at the sides they are stacked. Drag an
-  edge to make everything bigger or smaller, and use the pin to keep it on top.
+  edge to make everything bigger or smaller, and use the pin to keep it on top. All offices always fit on the screen: when there are too many
+  for the size you chose, everything gets a bit smaller.
 
 <details>
 <summary><b>Good to know</b></summary>
@@ -129,17 +156,19 @@ Resume continues the session, in a new Terminal window if the old one was closed
 - Closed sessions that were cut off stay for 24 hours, or until you press Dismiss.
 - "It is done" only takes a task off the board; Claude is not told. When you change a task, Escape cancels.
 - In a finished room, clicking the office shows a short summary on the board, and clicking the name opens the tab.
+- Zoomed in, dragging an office moves the view. The title bar still moves the window.
 - Without the pin the window goes behind other windows like any other, and a click on the Dock icon brings it back.
 - Claude reads messages about tasks at its next step, so a task it already started may still get done.
-- Nothing is sent when you have something half-typed in that session, or when what is on its screen has changed.
+- Nothing is sent when what is on a session's screen has changed, or when something is in its input box. The app cannot see whether that is
+  half-typed text or a grey suggestion from Claude Code, so it shows you the text. Send again to type over it.
 
 </details>
 
 ## It is also just fun to watch
 
-<img src="docs/stairs.gif" width="320" align="right" alt="A new worker comes in from the street, climbs the stairs and walks through the office door">
+<img src="docs/stairs.gif" width="320" align="right" alt="A helper comes in from the street, climbs the stairs and walks through the office door">
 
-**New task, new worker.** Somebody comes in from the street, climbs the stairs and walks through the office door.
+**Extra work, extra people.** Somebody comes in from the street, climbs the stairs and walks through the office door.
 
 **They have names and opinions.** They think out loud, talk to each other and call other offices. These are fixed sentences in the
 app, so they cost no tokens.
@@ -150,7 +179,13 @@ sound.
 **It fills up.** Over about five months the workers bring thirteen things along, from a plant and a clock to a skateboard and the
 office dog.
 
+**Every window has its own view.** The one in an office fits the project, and windows close to each other never look out on the same thing.
+
 <br clear="both">
+
+### Now and then somebody is lost
+
+![A courier brings 400 rubber ducks, the lead says they only need one, and the courier finds out it is the wrong building](docs/courier.png)
 
 ### Every project gets its own kind of office
 
@@ -185,9 +220,16 @@ The status files and the layout of the questions are not documented features of 
 
 ## Buy the office a coffee
 
-Pixel Theater is free and stays free. If it saves you time or makes you smile, you can buy the team a coffee.
-
-<a href="https://ko-fi.com/mauroclaessens"><img src="https://storage.ko-fi.com/cdn/kofi3.png?v=3" height="40" alt="Buy me a coffee at ko-fi.com"></a>
+<table>
+<tr>
+<td width="50%"><a href="https://ko-fi.com/mauroclaessens"><img src="docs/coffee.png" alt="Two people walk back from the coffee machine with a full cup, and one says: Thank you!"></a></td>
+<td width="50%" align="center">
+<h3>They run on coffee</h3>
+<p>Pixel Theater is free and stays free.<br>If it saves you time or makes you smile,<br>you can buy the team a coffee.</p>
+<a href="https://ko-fi.com/mauroclaessens"><img src="https://storage.ko-fi.com/cdn/kofi3.png?v=3" height="44" alt="Buy me a coffee at ko-fi.com"></a>
+</td>
+</tr>
+</table>
 
 ## License
 

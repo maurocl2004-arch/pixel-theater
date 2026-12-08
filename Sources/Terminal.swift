@@ -86,7 +86,7 @@ private func run(_ script: String, _ arguments: String...) -> String? {
     return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
 }
 
-private func inBackground(_ work: @escaping () -> Bool, then done: @escaping (Bool) -> Void) {
+private func inBackground<T>(_ work: @escaping () -> T, then done: @escaping (T) -> Void) {
     DispatchQueue.global(qos: .userInitiated).async {
         let worked = work()
         DispatchQueue.main.async { done(worked) }
@@ -101,38 +101,45 @@ func openInTerminal(_ session: Session, done: @escaping (Bool) -> Void) {
     }, then: done)
 }
 
-/// The input box as it looks when nothing is typed in it, or nil when it is in use or a dialog is open.
-func emptyInput(on screen: String) -> String? {
+/// What the input box says and exactly how that looks, or nil when there is none, for example because a dialog is open.
+func inputBox(on screen: String) -> (text: String, exact: String)? {
     let lines = screen.components(separatedBy: "\n")
     guard let bottom = lines.lastIndex(where: { $0.hasPrefix("──────────") }), bottom >= 2,
-          lines[bottom - 2].hasPrefix("──────────") else { return nil }
-    let input = lines[bottom - 1].trimmingCharacters(in: .whitespaces)
+          lines[bottom - 2].hasPrefix("──────────"), lines[bottom - 1].hasPrefix("❯") else { return nil }
+    let text = lines[bottom - 1].dropFirst().trimmingCharacters(in: .whitespaces)
     // While messages wait in line, Claude Code shows this hint in the empty box.
-    guard input == "❯" || input.dropFirst().trimmingCharacters(in: .whitespaces).hasPrefix("Press up to edit queued messages") else { return nil }
-    return "─\n" + lines[bottom - 1] + "\n─"
+    return (text.hasPrefix("Press up to edit queued messages") ? "" : text, "─\n" + lines[bottom - 1] + "\n─")
 }
+
+/// Taken: something else is in the input box.
+enum Sending: Equatable { case sent, failed, taken(String) }
 
 /// Types a message to a running session. Sometimes the newline after the text already submits it, sometimes the text stays
 /// in the input box. Return is only pressed when it is seen there: a permission prompt that popped up must not be answered.
-private func deliver(_ text: String, _ tty: String) -> Bool {
+/// `seen` is what the user was told is in the box and wants to type over.
+private func deliver(_ text: String, _ tty: String, over seen: String?) -> Sending {
+    var box: (text: String, exact: String)?
     // The box can be taken for a moment, for example by the previous message.
     let landed = (0..<6).contains { attempt in
         if attempt > 0 { Thread.sleep(forTimeInterval: 0.7) }
-        return run(readTab, tty).flatMap(emptyInput).flatMap { run(typeText, tty, text, $0) } != nil
+        box = run(readTab, tty).flatMap(inputBox)
+        guard let box, box.text.isEmpty || box.text == seen else { return false }
+        return run(typeText, tty, text, box.exact) != nil
     }
-    guard landed else { return false }
+    guard landed else { return box.map { $0.text.isEmpty ? .failed : .taken($0.text) } ?? .failed }
     // Claude Code folds a long text. The box was empty a moment ago, so a folded text in it is this one.
     let typed = [String(text.prefix(14)), "[Pasted text"].map { "─\n❯\u{a0}" + $0 }
     for _ in 0..<3 {
         Thread.sleep(forTimeInterval: 0.5)
-        if typed.contains(where: { run(pressReturn, tty, $0) != nil }) { return true }
+        if typed.contains(where: { run(pressReturn, tty, $0) != nil }) { return .sent }
     }
     // Gone from the box: sent. Claude may already have opened something else there, but then it shows above as sent.
-    guard let screen = run(readTab, tty), !typed.contains(where: screen.contains) else { return false }
-    return emptyInput(on: screen) != nil || screen.components(separatedBy: "\n").contains { $0.hasPrefix("❯") && $0.dropFirst().trimmingCharacters(in: .whitespaces).hasPrefix(text.prefix(14)) }
+    guard let screen = run(readTab, tty), !typed.contains(where: screen.contains) else { return .failed }
+    let isSent = inputBox(on: screen)?.text.isEmpty == true || screen.components(separatedBy: "\n").contains { $0.hasPrefix("❯") && $0.dropFirst().trimmingCharacters(in: .whitespaces).hasPrefix(text.prefix(14)) }
+    return isSent ? .sent : .failed
 }
 
-func send(_ text: String, tty: String, done: @escaping (Bool) -> Void) { inBackground({ deliver(text, tty) }, then: done) }
+func send(_ text: String, tty: String, over seen: String?, done: @escaping (Sending) -> Void) { inBackground({ deliver(text, tty, over: seen) }, then: done) }
 
 // MARK: - Questions
 
@@ -172,12 +179,12 @@ func oneLine(_ text: String) -> String {
 
 /// Answers in the user's own words. Text typed into a list of choices is ignored and picks the highlighted one,
 /// so the list is closed first with its own "Chat about this".
-func answer(_ text: String, to question: Question, tty: String, done: @escaping (Bool) -> Void) {
+func answer(_ text: String, to question: Question, tty: String, over seen: String?, done: @escaping (Sending) -> Void) {
     inBackground({
-        guard let list = question.list else { return deliver(oneLine(text), tty) }
-        guard run(typeText, tty, list.chat, list.screen) != nil else { return false }
+        guard let list = question.list else { return deliver(oneLine(text), tty, over: seen) }
+        guard run(typeText, tty, list.chat, list.screen) != nil else { return .failed }
         Thread.sleep(forTimeInterval: 1)
-        return deliver("My answer: " + oneLine(text), tty)
+        return deliver("My answer: " + oneLine(text), tty, over: seen)
     }, then: done)
 }
 
