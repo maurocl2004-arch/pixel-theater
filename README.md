@@ -222,11 +222,10 @@ The status files and the layout of the questions are not documented features of 
 
 <table>
 <tr>
-<td width="50%"><a href="https://ko-fi.com/mauroclaessens"><img src="docs/coffee.png" alt="Two people walk back from the coffee machine with a full cup, and one says: Thank you!"></a></td>
+<td width="50%"><img src="docs/coffee.png" alt="Two people walk back from the coffee machine with a full cup, and one says: Thank you!"></td>
 <td width="50%" align="center">
 <h3>They run on coffee</h3>
 <p>Pixel Theater is free and stays free.<br>If it saves you time or makes you smile,<br>you can buy the team a coffee.</p>
-<a href="https://ko-fi.com/mauroclaessens"><img src="https://storage.ko-fi.com/cdn/kofi3.png?v=3" height="44" alt="Buy me a coffee at ko-fi.com"></a>
 </td>
 </tr>
 </table>
@@ -240,6 +239,8 @@ Are you reading this on your phone? Then copy the account number of mauro claess
 ```text
 BE27 0018 7658 8773
 ```
+
+Want a thank you? Put your GitHub name in the message of your payment, and I'll add you to the list of coffee heroes on this page.
 
 <!-- /donate -->
 
