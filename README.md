@@ -231,6 +231,9 @@ The status files and the layout of the questions are not documented features of 
 </tr>
 </table>
 
+<!-- donate -->
+<!-- /donate -->
+
 ## License
 
 [MIT](LICENSE). This is a hobby project, not made or endorsed by Anthropic. The projects in the pictures are made up.
