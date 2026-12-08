@@ -232,6 +232,15 @@ The status files and the layout of the questions are not documented features of 
 </table>
 
 <!-- donate -->
+
+<img src="docs/donate.png" width="600" alt="A QR code for your banking app. The name and the account number are below.">
+
+Are you reading this on your phone? Then copy the account number of mauro claessens:
+
+```text
+BE27 0018 7658 8773
+```
+
 <!-- /donate -->
 
 ## License
